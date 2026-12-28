@@ -446,3 +446,233 @@
   color: var(--jp-content-font-color2);
   border: 1px solid var(--jp-border-color2);
 }
+
+/* Full main-area workspace (Launcher -> Other -> Pi Coding Agent) */
+.pi-app-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--jp-layout-color1);
+  color: var(--jp-content-font-color1);
+  font-size: var(--jp-ui-font-size1);
+}
+
+.pi-app-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 0 0 48px;
+  height: 48px;
+  padding: 0 16px;
+  background: var(--jp-layout-color2);
+  border-bottom: 1px solid var(--jp-border-color1);
+}
+
+.pi-app-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.pi-app-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--jp-brand-color1);
+  border-radius: 4px;
+  color: var(--jp-brand-color1);
+  font-size: 15px;
+}
+
+.pi-app-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pi-app-chip {
+  max-width: 280px;
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--jp-ui-font-size0);
+  color: var(--jp-content-font-color2);
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 10px;
+}
+
+.pi-app-chip-warn {
+  color: var(--jp-error-color1);
+  border-color: var(--jp-error-color1);
+}
+
+.pi-app-header-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.pi-app-btn {
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: var(--jp-ui-font-size0);
+  color: var(--jp-ui-font-color1);
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color1);
+}
+
+.pi-app-btn:hover {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-brand-color1);
+}
+
+.pi-app-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto;
+  container-type: inline-size;
+}
+
+.pi-app-left {
+  flex: 0 0 260px;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--jp-layout-color2);
+  border-right: 1px solid var(--jp-border-color1);
+}
+
+.pi-app-pane-title {
+  padding: 12px 12px 8px;
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--jp-content-font-color2);
+  border-bottom: 1px solid var(--jp-border-color1);
+}
+
+.pi-rpc-workspace-sidebar {
+  padding: 8px 12px 16px;
+  border-bottom: none;
+}
+
+.pi-rpc-workspace-sidebar .pi-rpc-session-list {
+  max-height: 320px;
+}
+
+.pi-app-center {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 260px;
+}
+
+.pi-app-center .pi-rpc-messages {
+  min-height: 0;
+  padding: 16px 20px;
+}
+
+.pi-app-center .pi-rpc-composer {
+  padding: 12px 20px 16px;
+  background: var(--jp-layout-color2);
+}
+
+.pi-app-center .pi-rpc-composer textarea {
+  max-height: 200px;
+}
+
+.pi-app-right {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 340px;
+  min-width: 0;
+  border-left: 1px solid var(--jp-border-color1);
+}
+
+.pi-app-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--jp-border-color1);
+}
+
+.pi-app-tab {
+  flex: 1 1 0;
+  padding: 8px 6px;
+  cursor: pointer;
+  font-size: var(--jp-ui-font-size1);
+  color: var(--jp-content-font-color2);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+}
+
+.pi-app-tab:hover {
+  color: var(--jp-brand-color1);
+}
+
+.pi-app-tab-active {
+  color: var(--jp-brand-color1);
+  font-weight: 600;
+  border-bottom-color: var(--jp-brand-color1);
+}
+
+.pi-app-tab-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pi-app-tab-content > .pi-rpc-config {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pi-rpc-config-embedded .pi-rpc-config-tabs {
+  flex: 0 0 auto;
+}
+
+.pi-rpc-config-embedded .pi-rpc-config-body {
+  min-height: 0;
+}
+
+/* Narrow work areas: the JupyterLab main area is much narrower than the
+   browser viewport (left file browser + right toolbar), so base the tiers on
+   the container width instead of @media on the viewport. */
+@container (max-width: 1000px) {
+  .pi-app-left {
+    flex-basis: 200px;
+  }
+  .pi-app-right {
+    flex-basis: 280px;
+  }
+}
+
+@container (max-width: 760px) {
+  .pi-app-left {
+    flex-basis: 180px;
+  }
+  .pi-app-right {
+    flex-basis: 240px;
+  }
+}
+
+/* Only drop the session pane when three columns genuinely cannot fit. */
+@container (max-width: 600px) {
+  .pi-app-left {
+    display: none;
+  }
+  .pi-app-right {
+    flex-basis: 220px;
+  }
+}

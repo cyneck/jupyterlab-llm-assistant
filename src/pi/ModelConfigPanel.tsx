@@ -47,9 +47,10 @@ interface Props {
   api: PiRpcApi;
   onApplied: () => Promise<void> | void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
-export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose }) => {
+export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, embedded = false }) => {
   const [config, setConfig] = useState<PiConfigView | null>(null);
   const [preset, setPreset] = useState('custom-openai');
   const [providerId, setProviderId] = useState('custom-openai');
@@ -172,13 +173,15 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose }) =
   };
 
   return (
-    <div className="pi-rpc-config">
-      <div className="pi-rpc-config-header">
-        <span className="pi-rpc-title">Pi 配置中心</span>
-        <button className="pi-rpc-link" onClick={onClose} title="返回对话">
-          返回
-        </button>
-      </div>
+    <div className={`pi-rpc-config${embedded ? ' pi-rpc-config-embedded' : ''}`}>
+      {!embedded && (
+        <div className="pi-rpc-config-header">
+          <span className="pi-rpc-title">Pi 配置中心</span>
+          <button className="pi-rpc-link" onClick={onClose} title="返回对话">
+            返回
+          </button>
+        </div>
+      )}
       <div className="pi-rpc-config-tabs">
         {TABS.map(item => (
           <button

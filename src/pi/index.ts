@@ -1,50 +1,60 @@
 /**
- * JupyterLab plugin exposing the pi coding agent sidebar panel.
+ * JupyterLab plugin exposing the pi coding agent.
+ *
+ * Single entry point: Launcher card under "Other" -> full main-area
+ * three-pane workspace. The right sidebar has been removed; the PiRpcPanel
+ * component remains exported for embedding elsewhere if needed.
  *
  * Independent of the LLM Assistant plugin: only shares the labextension
  * packaging scaffold so it can be split into its own package later.
  */
 
 import {
-  ILayoutRestorer,
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
-import { ICommandPalette } from '@jupyterlab/apputils';
+import { ICommandPalette, MainAreaWidget, ReactWidget } from '@jupyterlab/apputils';
+import { ILauncher } from '@jupyterlab/launcher';
 import { codeIcon } from '@jupyterlab/ui-components';
-import { PiRpcPanel } from './PiPanel';
+import { createPiAppWidget } from './PiAppWidget';
 
 export const piRpcPlugin: JupyterFrontEndPlugin<void> = {
   id: 'jupyterlab-llm-assistant:pi-rpc',
   autoStart: true,
-  optional: [ICommandPalette, ILayoutRestorer],
+  optional: [ICommandPalette, ILauncher],
   activate: (
     app: JupyterFrontEnd,
     palette: ICommandPalette | null,
-    restorer: ILayoutRestorer | null
+    launcher: ILauncher | null
   ): void => {
-    const panel = new PiRpcPanel();
-    panel.id = 'pi-rpc-panel';
-    panel.title.icon = codeIcon;
-    panel.title.caption = 'Pi Coding Agent';
-
-    app.shell.add(panel, 'right', { rank: 110 });
-    if (restorer) {
-      restorer.add(panel, 'pi-rpc-panel');
-    }
-
-    const command = 'pi-rpc:open';
-    app.commands.addCommand(command, {
-      label: 'Open Pi Coding Agent',
+    // Main-area workspace opened from the Launcher. Reuse the widget while
+    // it is alive so opening the card twice never creates duplicate tabs.
+    let mainWidget: MainAreaWidget<ReactWidget> | null = null;
+    const launchApp = 'pi-rpc:launch-app';
+    app.commands.addCommand(launchApp, {
+      label: 'Pi Coding Agent',
+      caption: 'Open the Pi Coding Agent workspace',
       icon: codeIcon,
-      execute: () => app.shell.activateById(panel.id)
+      execute: () => {
+        if (!mainWidget || mainWidget.isDisposed) {
+          mainWidget = createPiAppWidget();
+          app.shell.add(mainWidget, 'main');
+        }
+        app.shell.activateById(mainWidget.id);
+      }
     });
+
+    if (launcher) {
+      launcher.add({ command: launchApp, category: 'Other', rank: 1 });
+    }
     if (palette) {
-      palette.addItem({ command, category: 'Pi Coding Agent' });
+      palette.addItem({ command: launchApp, category: 'Pi Coding Agent' });
     }
   }
 };
 
 export { PiRpcPanel } from './PiPanel';
+export { PiRpcChat } from './PiPanel';
+export { createPiAppWidget } from './PiAppWidget';
 export { PiRpcApi } from './api';
 export default piRpcPlugin;

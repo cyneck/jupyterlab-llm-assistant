@@ -31,6 +31,7 @@ export interface SessionWorkspaceProps {
   onSelectModel: (model: PiModelInfo) => void;
   onSelectThinking: (level: string) => void;
   onCompact: () => void;
+  variant?: 'compact' | 'sidebar';
 }
 
 function formatTime(timestamp: string): string {
@@ -52,7 +53,8 @@ function formatTime(timestamp: string): string {
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
 export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
-  const [showSessions, setShowSessions] = useState(false);
+  const sidebar = props.variant === 'sidebar';
+  const [showSessions, setShowSessions] = useState(sidebar);
   const [showForks, setShowForks] = useState(false);
 
   const percent = props.stats?.contextUsage?.percent;
@@ -65,7 +67,7 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
     typeof cost === 'number' && cost > 0 ? ` · 成本 $${cost.toFixed(4)}` : '';
 
   return (
-    <div className="pi-rpc-workspace">
+    <div className={`pi-rpc-workspace${sidebar ? ' pi-rpc-workspace-sidebar' : ''}`}>
       <div className="pi-rpc-workspace-row">
         <button
           className="pi-rpc-link"

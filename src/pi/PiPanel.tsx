@@ -18,7 +18,7 @@ import {
 } from './api';
 import { FileGitPanel } from './FileGitPanel';
 import { ModelConfigPanel } from './ModelConfigPanel';
-import { SessionWorkspace } from './SessionWorkspace';
+import { SessionWorkspace, SessionWorkspaceProps } from './SessionWorkspace';
 
 interface ToolEntry {
   id: string;
@@ -123,7 +123,11 @@ export class PiRpcPanel extends Panel {
   }
 }
 
-const PiRpcChat: React.FC = () => {
+export interface PiRpcChatProps {
+  layout?: 'compact' | 'full';
+}
+
+export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const apiRef = useRef<PiRpcApi>(new PiRpcApi());
   const counterRef = useRef(0);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -142,6 +146,7 @@ const PiRpcChat: React.FC = () => {
   const [dialog, setDialog] = useState<PiExtensionUiRequest | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
+  const [rightTab, setRightTab] = useState<'files' | 'config'>('files');
   const [dialogValue, setDialogValue] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -500,6 +505,139 @@ const PiRpcChat: React.FC = () => {
     await loadMessages();
   }, [loadMessages, refreshAll]);
 
+  const sessionProps: SessionWorkspaceProps = {
+    sessions,
+    activeSessionFile,
+    forkMessages,
+    models,
+    currentModel,
+    thinkingLevel,
+    stats,
+    onRefresh: () => void refreshAll(),
+    onNew,
+    onSwitch,
+    onRename,
+    onDelete,
+    onExport,
+    onFork,
+    onClone,
+    onLoadForks,
+    onSelectModel,
+    onSelectThinking,
+    onCompact
+  };
+
+  const insertPath = (path: string) =>
+    setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `);
+
+  const stream = <MessageStream items={items} listRef={listRef} />;
+  const composer = (
+    <Composer
+      input={input}
+      setInput={setInput}
+      send={send}
+      sendMode={sendMode}
+      setSendMode={setSendMode}
+      busy={busy}
+      abort={abort}
+    />
+  );
+  const dialogNode = dialog ? (
+    <DialogOverlay
+      dialog={dialog}
+      dialogValue={dialogValue}
+      setDialogValue={setDialogValue}
+      answerDialog={answerDialog}
+    />
+  ) : null;
+
+  const contextPercent = stats?.contextUsage?.percent;
+
+  if (layout === 'full') {
+    return (
+      <div className="pi-app-root">
+        <header className="pi-app-header">
+          <div className="pi-app-brand">
+            <span className="pi-app-brand-mark">π</span>
+            <span className="pi-app-brand-name">Pi Coding Agent</span>
+          </div>
+          <div className="pi-app-status">
+            {status ? (
+              status.available ? (
+                <>
+                  <span className="pi-app-chip" title="工作目录">cwd {status.cwd}</span>
+                  <span className="pi-app-chip" title="当前模型">
+                    {currentModel && currentModel !== 'unknown' ? currentModel : '未配置模型'}
+                  </span>
+                  {typeof contextPercent === 'number' && (
+                    <span className="pi-app-chip" title="上下文占用">
+                      上下文 {contextPercent.toFixed(1)}%
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="pi-app-chip pi-app-chip-warn">未检测到 pi 命令</span>
+              )
+            ) : (
+              <span className="pi-app-chip">连接中…</span>
+            )}
+          </div>
+          <div className="pi-app-header-actions">
+            <button className="pi-app-btn" onClick={onNew} title="新建独立会话">新建会话</button>
+            <button className="pi-app-btn" onClick={() => void refreshAll()} title="刷新状态">刷新</button>
+          </div>
+        </header>
+        <div className="pi-app-body">
+          <aside className="pi-app-left">
+            <div className="pi-app-pane-title">会话工作区</div>
+            <SessionWorkspace {...sessionProps} variant="sidebar" />
+          </aside>
+          <main className="pi-app-center">
+            {error && <div className="pi-rpc-error">{error}</div>}
+            {stream}
+            {composer}
+          </main>
+          <aside className="pi-app-right">
+            <div className="pi-app-tabs">
+              <button
+                className={`pi-app-tab${rightTab === 'files' ? ' pi-app-tab-active' : ''}`}
+                onClick={() => setRightTab('files')}
+              >
+                文件 / Git
+              </button>
+              <button
+                className={`pi-app-tab${rightTab === 'config' ? ' pi-app-tab-active' : ''}`}
+                onClick={() => setRightTab('config')}
+              >
+                配置中心
+              </button>
+            </div>
+            <div className="pi-app-tab-content">
+              {rightTab === 'files' ? (
+                <FileGitPanel
+                  api={apiRef.current}
+                  cwd={status?.cwd || ''}
+                  onInsertPath={insertPath}
+                  onApplied={onConfigApplied}
+                  onClose={() => setRightTab('config')}
+                  embedded
+                />
+              ) : (
+                <ModelConfigPanel
+                  api={apiRef.current}
+                  onApplied={onConfigApplied}
+                  onClose={() => setRightTab('files')}
+                  embedded
+                />
+              )}
+            </div>
+          </aside>
+        </div>
+        {dialogNode}
+      </div>
+    );
+  }
+
   if (showConfig) {
     return (
       <div className="pi-rpc-root">
@@ -518,7 +656,7 @@ const PiRpcChat: React.FC = () => {
         <FileGitPanel
           api={apiRef.current}
           cwd={status?.cwd || ''}
-          onInsertPath={path => setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `)}
+          onInsertPath={insertPath}
           onApplied={onConfigApplied}
           onClose={() => setShowFiles(false)}
         />
@@ -563,144 +701,167 @@ const PiRpcChat: React.FC = () => {
           <span>连接中…</span>
         )}
       </div>
-      <SessionWorkspace
-        sessions={sessions}
-        activeSessionFile={activeSessionFile}
-        forkMessages={forkMessages}
-        models={models}
-        currentModel={currentModel}
-        thinkingLevel={thinkingLevel}
-        stats={stats}
-        onRefresh={() => void refreshAll()}
-        onNew={onNew}
-        onSwitch={onSwitch}
-        onRename={onRename}
-        onDelete={onDelete}
-        onExport={onExport}
-        onFork={onFork}
-        onClone={onClone}
-        onLoadForks={onLoadForks}
-        onSelectModel={onSelectModel}
-        onSelectThinking={onSelectThinking}
-        onCompact={onCompact}
-      />
+      <SessionWorkspace {...sessionProps} />
       {error && <div className="pi-rpc-error">{error}</div>}
-      <div className="pi-rpc-messages" ref={listRef}>
-        {items.length === 0 && (
-          <div className="pi-rpc-empty">
-            输入任务，让 pi 在 notebook 工作目录中读取、修改文件并执行命令。
-          </div>
-        )}
-        {items.map(item => (
-          <div key={item.id} className={`pi-rpc-message pi-rpc-${item.role}`}>
-            {item.text && <div className="pi-rpc-text">{item.text}</div>}
-            {item.tools.map(tool => (
-              <div key={tool.id} className={`pi-rpc-tool pi-rpc-tool-${tool.status}`}>
-                <strong>{tool.name}</strong>
-                {tool.detail && <pre>{tool.detail}</pre>}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-      <div className="pi-rpc-composer">
-        <textarea
-          value={input}
-          onChange={e => setInput(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          placeholder="描述任务（Ctrl+Enter 发送）"
-          rows={3}
-        />
-        <div className="pi-rpc-actions">
-          <select
-            className="pi-rpc-select pi-rpc-select-sm"
-            value={sendMode}
-            onChange={e => setSendMode(e.target.value as SendMode)}
-            title="发送方式：prompt 新建回合；steer 运行中插入；follow_up 完成后追加"
-          >
-            <option value="prompt">prompt</option>
-            <option value="steer">steer</option>
-            <option value="follow_up">follow_up</option>
-          </select>
-          <button
-            className="pi-rpc-button pi-rpc-primary"
-            onClick={() => void send()}
-            disabled={busy || !input.trim() || (busy && sendMode === 'prompt')}
-          >
-            发送
-          </button>
-          <button className="pi-rpc-button" onClick={() => void abort()} disabled={!busy}>
-            停止
-          </button>
-        </div>
-      </div>
-      {dialog && (
-        <div className="pi-rpc-dialog">
-          <div className="pi-rpc-dialog-title">{dialog.title || 'pi 请求确认'}</div>
-          {dialog.message && <div className="pi-rpc-dialog-body">{dialog.message}</div>}
-          {dialog.method === 'select' && (
-            <div className="pi-rpc-dialog-options">
-              {(dialog.options || []).map(option => (
-                <button
-                  key={option}
-                  className="pi-rpc-button"
-                  onClick={() => void answerDialog({ value: option })}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-          )}
-          {(dialog.method === 'input' || dialog.method === 'editor') && (
-            <textarea
-              className="pi-rpc-dialog-input"
-              rows={dialog.method === 'editor' ? 5 : 2}
-              placeholder={dialog.placeholder || ''}
-              value={dialogValue}
-              onChange={e => setDialogValue(e.target.value)}
-            />
-          )}
-          <div className="pi-rpc-dialog-actions">
-            {dialog.method === 'confirm' && (
-              <>
-                <button
-                  className="pi-rpc-button pi-rpc-primary"
-                  onClick={() => void answerDialog({ confirmed: true })}
-                >
-                  确认
-                </button>
-                <button
-                  className="pi-rpc-button"
-                  onClick={() => void answerDialog({ confirmed: false })}
-                >
-                  拒绝
-                </button>
-              </>
-            )}
-            {(dialog.method === 'input' || dialog.method === 'editor') && (
-              <button
-                className="pi-rpc-button pi-rpc-primary"
-                onClick={() => void answerDialog({ value: dialogValue })}
-              >
-                提交
-              </button>
-            )}
-            <button
-              className="pi-rpc-button"
-              onClick={() => void answerDialog({ cancelled: true })}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
+      {stream}
+      {composer}
+      {dialogNode}
     </div>
   );
 };
+
+const MessageStream: React.FC<{
+  items: ChatItem[];
+  listRef: React.RefObject<HTMLDivElement>;
+}> = ({ items, listRef }) => (
+  <div className="pi-rpc-messages" ref={listRef}>
+    {items.length === 0 && (
+      <div className="pi-rpc-empty">
+        输入任务，让 pi 在 notebook 工作目录中读取、修改文件并执行命令。
+      </div>
+    )}
+    {items.map(item => (
+      <div key={item.id} className={`pi-rpc-message pi-rpc-${item.role}`}>
+        {item.text && <div className="pi-rpc-text">{item.text}</div>}
+        {item.tools.map(tool => (
+          <div key={tool.id} className={`pi-rpc-tool pi-rpc-tool-${tool.status}`}>
+            <strong>{tool.name}</strong>
+            {tool.detail && <pre>{tool.detail}</pre>}
+          </div>
+        ))}
+      </div>
+    ))}
+  </div>
+);
+
+interface ComposerProps {
+  input: string;
+  setInput: React.Dispatch<React.SetStateAction<string>>;
+  send: () => Promise<void>;
+  sendMode: SendMode;
+  setSendMode: React.Dispatch<React.SetStateAction<SendMode>>;
+  busy: boolean;
+  abort: () => Promise<void>;
+}
+
+const Composer: React.FC<ComposerProps> = ({
+  input,
+  setInput,
+  send,
+  sendMode,
+  setSendMode,
+  busy,
+  abort
+}) => (
+  <div className="pi-rpc-composer">
+    <textarea
+      value={input}
+      onChange={e => setInput(e.target.value)}
+      onKeyDown={e => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          void send();
+        }
+      }}
+      placeholder="描述任务（Ctrl+Enter 发送）"
+      rows={3}
+    />
+    <div className="pi-rpc-actions">
+      <select
+        className="pi-rpc-select pi-rpc-select-sm"
+        value={sendMode}
+        onChange={e => setSendMode(e.target.value as SendMode)}
+        title="发送方式：prompt 新建回合；steer 运行中插入；follow_up 完成后追加"
+      >
+        <option value="prompt">prompt</option>
+        <option value="steer">steer</option>
+        <option value="follow_up">follow_up</option>
+      </select>
+      <button
+        className="pi-rpc-button pi-rpc-primary"
+        onClick={() => void send()}
+        disabled={busy || !input.trim() || (busy && sendMode === 'prompt')}
+      >
+        发送
+      </button>
+      <button className="pi-rpc-button" onClick={() => void abort()} disabled={!busy}>
+        停止
+      </button>
+    </div>
+  </div>
+);
+
+interface DialogOverlayProps {
+  dialog: PiExtensionUiRequest;
+  dialogValue: string;
+  setDialogValue: React.Dispatch<React.SetStateAction<string>>;
+  answerDialog: (payload: Record<string, unknown>) => Promise<void>;
+}
+
+const DialogOverlay: React.FC<DialogOverlayProps> = ({
+  dialog,
+  dialogValue,
+  setDialogValue,
+  answerDialog
+}) => (
+  <div className="pi-rpc-dialog">
+    <div className="pi-rpc-dialog-title">{dialog.title || 'pi 请求确认'}</div>
+    {dialog.message && <div className="pi-rpc-dialog-body">{dialog.message}</div>}
+    {dialog.method === 'select' && (
+      <div className="pi-rpc-dialog-options">
+        {(dialog.options || []).map(option => (
+          <button
+            key={option}
+            className="pi-rpc-button"
+            onClick={() => void answerDialog({ value: option })}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+    )}
+    {(dialog.method === 'input' || dialog.method === 'editor') && (
+      <textarea
+        className="pi-rpc-dialog-input"
+        rows={dialog.method === 'editor' ? 5 : 2}
+        placeholder={dialog.placeholder || ''}
+        value={dialogValue}
+        onChange={e => setDialogValue(e.target.value)}
+      />
+    )}
+    <div className="pi-rpc-dialog-actions">
+      {dialog.method === 'confirm' && (
+        <>
+          <button
+            className="pi-rpc-button pi-rpc-primary"
+            onClick={() => void answerDialog({ confirmed: true })}
+          >
+            确认
+          </button>
+          <button
+            className="pi-rpc-button"
+            onClick={() => void answerDialog({ confirmed: false })}
+          >
+            拒绝
+          </button>
+        </>
+      )}
+      {(dialog.method === 'input' || dialog.method === 'editor') && (
+        <button
+          className="pi-rpc-button pi-rpc-primary"
+          onClick={() => void answerDialog({ value: dialogValue })}
+        >
+          提交
+        </button>
+      )}
+      <button
+        className="pi-rpc-button"
+        onClick={() => void answerDialog({ cancelled: true })}
+      >
+        取消
+      </button>
+    </div>
+  </div>
+);
 
 export default PiRpcPanel;

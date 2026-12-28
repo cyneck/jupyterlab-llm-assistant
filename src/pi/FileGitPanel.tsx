@@ -20,11 +20,12 @@ interface Props {
   onInsertPath: (path: string) => void;
   onApplied: () => Promise<void> | void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 type Tab = 'files' | 'git';
 
-export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplied, onClose }) => {
+export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplied, onClose, embedded = false }) => {
   const [tab, setTab] = useState<Tab>('files');
   const [dir, setDir] = useState('');
   const [tree, setTree] = useState<PiFileTree | null>(null);
@@ -61,7 +62,15 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
       setGitStatus(status);
       setWorktrees(trees);
     } catch (err) {
-      setError(String(err));
+      const message = String(err);
+      // A plain workspace (e.g. /opt/ml/code) is not a git repository.
+      // This is expected, not an error worth showing in the UI.
+      if (/not a git repository/i.test(message)) {
+        setGitStatus(null);
+        setWorktrees([]);
+      } else {
+        setError(message);
+      }
     }
   }, [api]);
 
@@ -163,13 +172,15 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
   };
 
   return (
-    <div className="pi-rpc-config">
-      <div className="pi-rpc-config-header">
-        <span className="pi-rpc-title">文件 / Git</span>
-        <button className="pi-rpc-link" onClick={onClose} title="返回对话">
-          返回
-        </button>
-      </div>
+    <div className={`pi-rpc-config${embedded ? ' pi-rpc-config-embedded' : ''}`}>
+      {!embedded && (
+        <div className="pi-rpc-config-header">
+          <span className="pi-rpc-title">文件 / Git</span>
+          <button className="pi-rpc-link" onClick={onClose} title="返回对话">
+            返回
+          </button>
+        </div>
+      )}
       <div className="pi-rpc-config-tabs">
         <button
           className={`pi-rpc-link ${tab === 'files' ? 'pi-rpc-tab-active' : ''}`}
