@@ -53,6 +53,7 @@
   "dependencies": {
     "@jupyterlab/application": "^4.0.0",
     "@jupyterlab/apputils": "^4.0.0",
+    "@jupyterlab/coreutils": "^6.5.6",
     "@jupyterlab/settingregistry": "^4.0.0",
     "@jupyterlab/ui-components": "^4.0.0",
     "@lumino/signaling": "^2.0.0",
@@ -90,6 +91,7 @@
     "outputDir": "jupyterlab_llm_assistant/labextension",
     "sharedPackages": [
       "@jupyterlab/apputils",
+      "@jupyterlab/coreutils",
       "@jupyterlab/settingregistry",
       "@jupyterlab/ui-components"
     ]

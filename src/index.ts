@@ -13,6 +13,7 @@ import { ILayoutRestorer } from '@jupyterlab/application';
 import { ICommandPalette } from '@jupyterlab/apputils';
 import { chatIcon } from './components/icons';
 import { LLMAssistantPanel } from './widgets/LLMAssistantPanel';
+import { piRpcPlugin } from './pi';
 
 /**
  * The extension ID
@@ -108,9 +109,11 @@ async function activatePlugin(
 }
 
 /**
- * Export the plugin
+ * Export plugins (LLM Assistant + independent Pi Coding Agent)
  */
-export default plugin;
+export default [plugin, piRpcPlugin];
+
+export { piRpcPlugin, PiRpcPanel, PiRpcApi } from './pi';
 
 /**
  * Export components and models for external use

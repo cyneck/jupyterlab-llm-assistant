@@ -1,0 +1,351 @@
+/**
+ * Graphical configuration for pi model credentials and compatible endpoints.
+ *
+ * Secrets are written to <agent-dir>/auth.json (0600) and never echoed back to
+ * the browser; the server returns only masked hints (****abcd).
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  PiConfigTestResult,
+  PiConfigView,
+  PiProviderConfig,
+  PiRpcApi
+} from './api';
+import { ResourcesPanel, ResourcesSection } from './ResourcesPanel';
+
+type ConfigTab = 'model' | ResourcesSection;
+
+const TABS: { id: ConfigTab; label: string }[] = [
+  { id: 'model', label: '模型凭据' },
+  { id: 'skills', label: 'Skills' },
+  { id: 'mcp', label: 'MCP' },
+  { id: 'plugins', label: '插件' }
+];
+
+interface Preset {
+  label: string;
+  providerId: string;
+  api: string;
+  baseUrl: string;
+  custom: boolean;
+}
+
+const PRESETS: Preset[] = [
+  { label: 'Anthropic（内置）', providerId: 'anthropic', api: 'anthropic-messages', baseUrl: '', custom: false },
+  { label: 'OpenAI（内置）', providerId: 'openai', api: 'openai-completions', baseUrl: '', custom: false },
+  { label: 'DeepSeek（内置）', providerId: 'deepseek', api: 'openai-completions', baseUrl: '', custom: false },
+  { label: 'Google Gemini（内置）', providerId: 'google', api: 'google-generative-ai', baseUrl: '', custom: false },
+  { label: 'OpenRouter（内置）', providerId: 'openrouter', api: 'openai-completions', baseUrl: '', custom: false },
+  { label: 'Kimi（内置）', providerId: 'kimi', api: 'openai-completions', baseUrl: '', custom: false },
+  { label: 'MiniMax（内置）', providerId: 'minimax', api: 'openai-completions', baseUrl: '', custom: false },
+  { label: '自定义 OpenAI 兼容端点', providerId: 'custom-openai', api: 'openai-completions', baseUrl: '', custom: true },
+  { label: '自定义 Anthropic 兼容端点', providerId: 'custom-anthropic', api: 'anthropic-messages', baseUrl: '', custom: true }
+];
+
+interface Props {
+  api: PiRpcApi;
+  onApplied: () => Promise<void> | void;
+  onClose: () => void;
+}
+
+export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose }) => {
+  const [config, setConfig] = useState<PiConfigView | null>(null);
+  const [preset, setPreset] = useState('custom-openai');
+  const [providerId, setProviderId] = useState('custom-openai');
+  const [apiType, setApiType] = useState('openai-completions');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [models, setModels] = useState('');
+  const [setDefault, setSetDefault] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<PiConfigTestResult | null>(null);
+  const [tab, setTab] = useState<ConfigTab>('model');
+
+  const refresh = useCallback(async () => {
+    const view = await api.getConfig();
+    setConfig(view);
+    return view;
+  }, [api]);
+
+  useEffect(() => {
+    void refresh().catch(err => setError(String(err)));
+  }, [refresh]);
+
+  const applyPreset = (label: string) => {
+    const found = PRESETS.find(item => item.label === label);
+    if (!found) {
+      return;
+    }
+    setPreset(label);
+    setProviderId(found.providerId);
+    setApiType(found.api);
+    setBaseUrl(found.baseUrl);
+    setApiKey('');
+    setModels('');
+    setTestResult(null);
+    setNotice(null);
+    setError(null);
+  };
+
+  const loadProvider = (provider: PiProviderConfig) => {
+    const matched = PRESETS.find(item => item.providerId === provider.id && item.api === provider.api);
+    setPreset(matched ? matched.label : '自定义 OpenAI 兼容端点');
+    setProviderId(provider.id);
+    setApiType(provider.api || 'openai-completions');
+    setBaseUrl(provider.baseUrl || '');
+    setApiKey('');
+    setModels(provider.models.join(', '));
+    setTestResult(null);
+    setNotice(null);
+    setError(null);
+  };
+
+  const buildPayload = (): Record<string, unknown> => {
+    const selected = PRESETS.find(item => item.label === preset);
+    return {
+      providerId: providerId.trim(),
+      api: apiType,
+      baseUrl: baseUrl.trim(),
+      apiKey: apiKey.trim() || undefined,
+      models: models.trim(),
+      setDefault,
+      custom: selected ? selected.custom : true
+    };
+  };
+
+  const onTest = () => {
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      setTestResult(null);
+      try {
+        const result = await api.testConfig(buildPayload());
+        setTestResult(result);
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  const onSave = () => {
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      try {
+        const view = await api.saveConfig(buildPayload());
+        setConfig(view);
+        setApiKey('');
+        setNotice('已保存并重启 pi 进程，模型配置已生效。');
+        await onApplied();
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  const onDelete = (provider: PiProviderConfig) => {
+    if (!window.confirm(`删除 provider「${provider.id}」的凭据与端点配置？`)) {
+      return;
+    }
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        const view = await api.deleteConfig(provider.id);
+        setConfig(view);
+        setNotice(`已删除 ${provider.id} 并重启 pi 进程。`);
+        await onApplied();
+      } catch (err) {
+        setError(String(err));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  return (
+    <div className="pi-rpc-config">
+      <div className="pi-rpc-config-header">
+        <span className="pi-rpc-title">Pi 配置中心</span>
+        <button className="pi-rpc-link" onClick={onClose} title="返回对话">
+          返回
+        </button>
+      </div>
+      <div className="pi-rpc-config-tabs">
+        {TABS.map(item => (
+          <button
+            key={item.id}
+            className={`pi-rpc-link${tab === item.id ? ' pi-rpc-tab-active' : ''}`}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {tab !== 'model' ? (
+        <ResourcesPanel api={api} section={tab} onApplied={onApplied} />
+      ) : (
+      <div className="pi-rpc-config-body">
+        {config && (
+          <div className="pi-rpc-hint pi-rpc-config-dir">
+            配置目录：{config.agentDir}
+            <br />
+            当前默认：{config.defaults.defaultProvider || '未设置'}
+            {config.defaults.defaultModel ? ` / ${config.defaults.defaultModel}` : ''}
+          </div>
+        )}
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">Provider 预设</label>
+          <select
+            className="pi-rpc-select"
+            value={preset}
+            onChange={e => applyPreset(e.target.value)}
+          >
+            {PRESETS.map(item => (
+              <option key={item.label} value={item.label}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">Provider ID</label>
+          <input
+            className="pi-rpc-input"
+            value={providerId}
+            onChange={e => setProviderId(e.target.value)}
+            placeholder="anthropic / openai / my-endpoint"
+          />
+        </div>
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">API 类型</label>
+          <select
+            className="pi-rpc-select"
+            value={apiType}
+            onChange={e => setApiType(e.target.value)}
+          >
+            <option value="openai-completions">openai-completions（OpenAI / vLLM / Ollama）</option>
+            <option value="anthropic-messages">anthropic-messages</option>
+            <option value="openai-responses">openai-responses</option>
+            <option value="google-generative-ai">google-generative-ai</option>
+          </select>
+        </div>
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">Base URL（自定义端点必填）</label>
+          <input
+            className="pi-rpc-input"
+            value={baseUrl}
+            onChange={e => setBaseUrl(e.target.value)}
+            placeholder="https://your-endpoint.example.com/v1"
+          />
+        </div>
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">API Key（留空则保留现有密钥）</label>
+          <input
+            className="pi-rpc-input"
+            type="password"
+            value={apiKey}
+            onChange={e => setApiKey(e.target.value)}
+            placeholder="sk-... 或 $ENV_VAR"
+            autoComplete="off"
+          />
+        </div>
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">模型 ID（逗号分隔，自定义端点必填）</label>
+          <input
+            className="pi-rpc-input"
+            value={models}
+            onChange={e => setModels(e.target.value)}
+            placeholder="model-a, model-b"
+          />
+        </div>
+
+        <label className="pi-rpc-config-check">
+          <input
+            type="checkbox"
+            checked={setDefault}
+            onChange={e => setSetDefault(e.target.checked)}
+          />
+          设为新会话默认模型
+        </label>
+
+        <div className="pi-rpc-inline-actions pi-rpc-config-actions">
+          <button
+            className="pi-rpc-button"
+            onClick={onTest}
+            disabled={busy || !providerId.trim()}
+            title="发送最小请求验证端点与密钥，不落盘"
+          >
+            测试连接
+          </button>
+          <button
+            className="pi-rpc-button pi-rpc-primary"
+            onClick={onSave}
+            disabled={busy || !providerId.trim()}
+          >
+            保存并应用
+          </button>
+        </div>
+
+        {testResult && (
+          <div className={`pi-rpc-config-test ${testResult.ok ? 'pi-rpc-config-ok' : 'pi-rpc-config-fail'}`}>
+            {testResult.ok ? '✓ ' : '✗ '}
+            {testResult.message}
+          </div>
+        )}
+        {notice && <div className="pi-rpc-config-ok">{notice}</div>}
+        {error && <div className="pi-rpc-error pi-rpc-config-error">{error}</div>}
+
+        <div className="pi-rpc-config-section">
+          <label className="pi-rpc-field-label">已配置 Provider</label>
+          {config && config.providers.length === 0 && (
+            <div className="pi-rpc-hint">尚未配置任何 provider。</div>
+          )}
+          <div className="pi-rpc-provider-list">
+            {(config?.providers || []).map(provider => (
+              <div key={provider.id} className="pi-rpc-provider">
+                <div className="pi-rpc-provider-main">
+                  <strong>{provider.id}</strong>
+                  {provider.apiKeyHint && (
+                    <span className="pi-rpc-hint"> key: {provider.apiKeyHint}</span>
+                  )}
+                </div>
+                {provider.baseUrl && (
+                  <div className="pi-rpc-hint">{provider.baseUrl} · {provider.api || 'openai-completions'}</div>
+                )}
+                {provider.models.length > 0 && (
+                  <div className="pi-rpc-hint">模型：{provider.models.join(', ')}</div>
+                )}
+                <div className="pi-rpc-inline-actions">
+                  <button className="pi-rpc-link" onClick={() => loadProvider(provider)}>
+                    编辑
+                  </button>
+                  <button className="pi-rpc-link pi-rpc-danger" onClick={() => onDelete(provider)}>
+                    删除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      )}
+    </div>
+  );
+};
+
+export default ModelConfigPanel;
