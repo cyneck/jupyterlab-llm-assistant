@@ -990,3 +990,28 @@
 .pi-market article { display: flex; flex-direction: column; border: 1px solid var(--jp-border-color2); border-radius: 12px; padding: 14px; }
 .pi-market footer { margin-top: auto; justify-content: space-between; }
 .pi-preferences textarea.pi-rpc-input { min-height: 160px; width: 100%; resize: vertical; }
+
+.pi-tree-tabs { padding: 10px; }
+.pi-app-left:has(.pi-node) { flex-basis: clamp(260px, 30%, 420px); padding: 0 10px; }
+.pi-node { display: flex; border-left: 1px solid var(--jp-border-color1); }
+.pi-node span, .pi-node small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-node small { color: var(--jp-content-font-color2); }
+.pi-node button, .pi-node-view button, .pi-team section button {
+  background: transparent; border: 0; color: inherit; padding: 6px; cursor: pointer;
+}
+.pi-node button:last-child { flex: 1; min-width: 0; text-align: left; }
+.pi-node:hover, .pi-node[aria-current=true], .pi-team section button:hover { background: var(--pi-tint); color: var(--pi-accent); }
+.pi-node-view { position: sticky; top: 0; background: var(--jp-layout-color1); border-bottom: 1px solid var(--jp-border-color1); }
+.pi-node-view pre, .pi-team pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32vh; overflow: auto; }
+.pi-retry { display: flex; justify-content: space-between; margin: 8px 0; }
+.pi-retry input { width: 95px; }
+.pi-team { overflow-wrap: anywhere; line-height: 1.55; }
+.pi-team textarea { display: block; resize: vertical; margin: 8px 0; }
+.pi-team section { padding: 12px 0; border-top: 1px solid var(--jp-border-color2); margin-top: 12px; }
+.pi-team details { padding: 6px 0; }
+.pi-team summary { cursor: pointer; }
+.pi-team progress { accent-color: var(--pi-accent); }
+.pi-queue button { font-size: 13px; }
+@container (max-width: 320px) {
+  .pi-nav { flex-wrap: wrap; }
+}

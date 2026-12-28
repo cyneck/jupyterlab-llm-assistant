@@ -34,11 +34,30 @@ def atomic_write(path, text):
     os.replace(temp.name, path)
 
 
+RETRY = {"enabled": True, "maxRetries": 3, "baseDelayMs": 2000, "maxAgentDelayMs": 60000}
+
+
+def save_retry(root, retry):
+    if not isinstance(retry, dict) or type(retry.get("enabled")) is not bool:
+        raise ConfigError("无效重试配置")
+    for name, lower, upper in (("maxRetries", 0, 12), ("baseDelayMs", 100, 60000),
+                               ("maxAgentDelayMs", 100, 600000)):
+        if type(retry.get(name)) is not int or not lower <= retry[name] <= upper:
+            raise ConfigError(f"{name} 应在 {lower} 到 {upper} 之间")
+    if retry["baseDelayMs"] > retry["maxAgentDelayMs"]:
+        raise ConfigError("最大间隔不能小于初始间隔")
+    path = root / "settings.json"
+    settings = _read_json(path)
+    settings.setdefault("retry", {}).update({key: retry[key] for key in RETRY})
+    atomic_write(path, json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
+
+
 def preferences(root):
     settings = _read_json(root / "settings.json")
     rules = root / "APPEND_SYSTEM.md"
     packages = settings.get("packages", [])
-    return {"path": str(root), "rules": rules.read_text("utf8") if rules.exists() else "",
+    retry = settings.get("retry", {})
+    return {"retry": {k: retry.get(k, v) for k, v in RETRY.items()}, "path": str(root), "rules": rules.read_text("utf8") if rules.exists() else "",
             "packages": [p if isinstance(p, str) else p.get("source", "") for p in packages
                          if isinstance(p, (str, dict))]}
 

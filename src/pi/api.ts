@@ -205,7 +205,17 @@ export interface PiAssistantEvent {
 
 export interface PiCommand { name: string; description: string; source?: string }
 export interface MarketPackage { name: string; version: string; description: string; author: string }
+export interface Team {
+  id: string; goal: string; status: string; created: number; model: string; report: string;
+  jobs: {task: string; status: string; report: string}[];
+}
+export interface WorkState {
+  queue: {id: string; text: string; count: number}[];
+  paused: boolean; error: string; teams: Team[]; handoff: string;
+  restored?: {text: string; files: import('./Composer').Attachment[]};
+}
 export interface Preferences {
+  retry: {enabled: boolean; maxRetries: number; baseDelayMs: number; maxAgentDelayMs: number};
   path: string;
   rules: string;
   packages: string[];
@@ -213,6 +223,14 @@ export interface Preferences {
 }
 
 export class PiRpcApi {
+  async work(change?: Record<string, unknown>): Promise<WorkState> {
+    const res = await fetch(this._endpoint('work'), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify(change)
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
   async commands(): Promise<PiCommand[]> {
     const result = await this.command<{ commands: PiCommand[] }>({ type: 'get_commands' });
     return result.commands || [];

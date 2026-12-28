@@ -62,6 +62,7 @@ class PiRpcBridge:
         self._lock = asyncio.Lock()
         self._subscribers: Set[asyncio.Queue] = set()
         self._pending: Dict[str, asyncio.Future] = {}
+        self.work = None
         self._counter = 0
         self._tasks: list = []
         self._last_error: Optional[str] = None
@@ -99,8 +100,17 @@ class PiRpcBridge:
 
             logger.info("Starting pi RPC process: %s (cwd=%s)", self.command, self.cwd)
             try:
+                command = list(self.command)
+                if tuple(command) == DEFAULT_COMMAND:
+                    from .work import HANDOFF
+                    agent = self.agent_dir or os.path.expanduser("~/.pi/agent")
+                    # Explicit CLI append suppresses Pi's file discovery, so preserve user rules.
+                    if not any(os.path.exists(os.path.join(base, "APPEND_SYSTEM.md"))
+                               for base in (agent, os.path.join(self.cwd, ".pi"))):
+                        command.extend(["--append-system-prompt", HANDOFF])
                 self._proc = await asyncio.create_subprocess_exec(
-                    *self.command,
+                    *command,
+                    limit=64 * 1024 * 1024,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
@@ -200,6 +210,8 @@ class PiRpcBridge:
                     if future is not None and not future.done():
                         future.set_result(record)
 
+                if self.work is not None:
+                    self.work.event(record)
                 self._broadcast(record)
         except asyncio.CancelledError:
             raise
@@ -210,6 +222,8 @@ class PiRpcBridge:
             self._fail_pending("Pi RPC process exited")
             if self._proc is proc:
                 self._proc = None
+                if self.work is not None:
+                    self.work.event({"type": "pi_rpc_process_exit"})
                 self._broadcast(
                     {
                         "type": "pi_rpc_process_exit",

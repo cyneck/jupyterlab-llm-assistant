@@ -17,6 +17,7 @@ from tornado import web
 
 from .bridge import PiRpcBridge
 from . import preferences
+from .work import Work
 from .config import (
     ConfigError,
     delete_provider,
@@ -431,6 +432,28 @@ class PiResourcesMutationHandler(PiRpcBaseHandler):
         return data
 
 
+class PiWorkHandler(PiResourcesMutationHandler):
+    def manager(self):
+        work = self.bridge.work
+        if work is None or work.cwd != self.bridge.cwd:
+            self.bridge.work = Work(self.bridge)
+        return self.bridge.work
+
+    @web.authenticated
+    async def get(self):
+        self._write_json(self.manager().snapshot())
+
+    @web.authenticated
+    async def post(self):
+        data = self._body()
+        if data is None:
+            return
+        try:
+            self._write_json(await self.manager().change(data))
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+            self._write_error(400, str(exc))
+
+
 class PiPreferencesHandler(PiResourcesMutationHandler):
     @web.authenticated
     async def get(self):
@@ -458,7 +481,9 @@ class PiPreferencesHandler(PiResourcesMutationHandler):
             state = state["data"]
             if state.get("isStreaming") or state.get("isCompacting"):
                 raise ConfigError("请等待当前任务结束")
-            if action == "rules":
+            if action == "retry":
+                preferences.save_retry(root, payload.get("retry"))
+            elif action == "rules":
                 preferences.save_rules(root, payload)
             elif action == "compaction":
                 preferences.save_compaction(root, state, payload.get("enabled"))
@@ -728,6 +753,7 @@ def setup_handlers(web_app, bridge: PiRpcBridge) -> None:
     """Register all pi RPC routes under the configured base_url."""
     base_url = web_app.settings["base_url"]
     routes = [
+        (url_path_join(base_url, "/pi-rpc/work"), PiWorkHandler),
         (url_path_join(base_url, "/pi-rpc/preferences"), PiPreferencesHandler),
         (url_path_join(base_url, "/pi-rpc/status"), PiStatusHandler),
         (url_path_join(base_url, "/pi-rpc/state"), PiStateHandler),

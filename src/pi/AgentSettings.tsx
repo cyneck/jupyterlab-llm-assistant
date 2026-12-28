@@ -10,6 +10,7 @@ interface Props {
 export function AgentSettings({ api, market, onApplied }: Props) {
   const [scope, setScope] = useState('global');
   const [view, setView] = useState<Preferences>();
+  const [retry, setRetry] = useState<Preferences['retry']>();
   const [rules, setRules] = useState('');
   const [query, setQuery] = useState('');
   const [packages, setPackages] = useState<MarketPackage[]>([]);
@@ -27,7 +28,8 @@ export function AgentSettings({ api, market, onApplied }: Props) {
       const data = await api.preferences(scope, market && !change ? query : undefined, change);
       setView(data);
       if (data.results) setPackages(data.results);
-      if (change?.action !== 'compaction') setRules(data.rules);
+      if (!change || change.action === 'rules') setRules(data.rules);
+      if (!change || change.action === 'retry') setRetry(data.retry);
       if (change) {
         await onApplied();
         setNotice(scope === 'global' ? '已应用，Pi 已重新加载。' : '项目配置已保存，实际加载取决于 Pi 信任设置。');
@@ -101,6 +103,17 @@ export function AgentSettings({ api, market, onApplied }: Props) {
         value={rules} onChange={e => setRules(e.target.value)} placeholder="例如，修改代码后运行相关测试，回复使用中文。" />
       <button className="pi-rpc-button pi-rpc-primary" disabled={busy || !view || rules === view.rules}
         onClick={() => void load({ action: 'rules', rules, original: view?.rules })}>保存规则</button>
+      {retry && <>
+        <h3>自动重试</h3>
+        <label><input type="checkbox" checked={retry.enabled}
+          onChange={e => setRetry({...retry,enabled:e.target.checked})}/> 临时错误时指数退避</label>
+        {(['maxRetries','baseDelayMs','maxAgentDelayMs'] as const).map(k => <label className="pi-retry" key={k}>
+          {{maxRetries:'重试次数（0–12）',baseDelayMs:'初始间隔（毫秒）',maxAgentDelayMs:'最大间隔（毫秒）'}[k]}
+          <input type="number" value={retry[k]} onChange={e => setRetry({...retry,[k]:Number(e.target.value)})}/>
+        </label>)}
+        <button className="pi-rpc-button" disabled={busy}
+          onClick={() => void load({action:'retry',retry})}>保存重试策略</button>
+      </>}
       <h3>自动压缩</h3>
       <p>当前生效状态 · {auto ? '已开启' : '已关闭'} · {model}</p>
       <p>开启时为当前模型预留 25% 窗口，保留最近约 25% 的对话。项目设置优先。</p>

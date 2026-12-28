@@ -24,7 +24,7 @@ const TABS: { id: ConfigTab; label: string }[] = [
   { id: 'mcp', label: 'MCP' },
   { id: 'plugins', label: '插件' },
   { id: 'market', label: '插件市场' },
-  { id: 'rules', label: '规则与压缩' }
+  { id: 'rules', label: '规则 / 重试 / 压缩' }
 ];
 
 interface Preset {
