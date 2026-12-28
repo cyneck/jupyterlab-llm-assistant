@@ -767,10 +767,10 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
             {stream}
             {composer}
           </main>
-          {pane === 'team' && <aside className="pi-app-right">
+          <aside hidden={pane !== 'team'} className="pi-app-right pi-team-pane">
             {error && <div role="alert" className="pi-rpc-error">{error}</div>}
-            <TeamPanel work={work} act={act} draft={draft}/>
-          </aside>}
+            <TeamPanel models={models} work={work} act={act} draft={draft}/>
+          </aside>
           <aside hidden={pane !== 'files' && pane !== 'config'} className="pi-app-right">
             <div className="pi-app-tab-content">
               {rightTab === 'files' ? (

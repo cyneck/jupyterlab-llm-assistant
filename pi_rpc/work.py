@@ -6,6 +6,7 @@ import os
 import time
 import uuid
 
+from . import experts
 from .preferences import atomic_write
 from .config import resolve_agent_dir
 
@@ -165,18 +166,32 @@ class Work:
                 raise ValueError("任务不存在")
             if team["id"] in self.tasks:
                 raise ValueError("任务仍在运行")
+            team["report"] = ""
             for job in team["jobs"]:
                 if job["status"] != "done":
                     job.update(status="waiting", report="")
         else:
+            if not isinstance(data.get("goal"), str):
+                raise ValueError("请填写项目目标")
             goal = data["goal"].strip()
-            parts = [s.strip() for s in data["parts"].splitlines() if s.strip()]
-            if not goal or not 1 <= len(parts) <= 12 or len(goal) + sum(map(len, parts)) > 12000:
-                raise ValueError("请填写目标及 1–12 条子任务，总长不超过 12000 字")
+            mode, jobs = experts.roster(data)
+            if not goal or len(goal) + sum(len(j["task"]) for j in jobs) > 12000:
+                raise ValueError("请填写目标和分工，总长不超过 12000 字")
             model = (await self.command(type="get_state"))["model"]
-            team = dict(id=uuid.uuid4().hex, goal=goal, created=int(time.time()),
-                        model=model["id"], provider=model["provider"],
-                        jobs=[dict(task=p, status="waiting", report="") for p in parts], report="")
+            if any(j.get("model") for j in jobs):
+                models = (await self.command(type="get_available_models"))["models"]
+                available = {(m["provider"], m["id"]) for m in models}
+                for job in jobs:
+                    if job.get("model") and (job["provider"], job["model"]) not in available:
+                        raise ValueError("所选模型已不可用")
+            team = dict(id=uuid.uuid4().hex, goal=goal, created=int(time.time()), mode=mode,
+                        model=model["id"], provider=model["provider"], jobs=jobs, report="")
+            if mode == "worktree":
+                if data.get("confirmWorktree") is not True:
+                    raise ValueError("请确认创建独立 Git 工作树")
+                if await experts.git(self.cwd, "rev-parse", "--show-prefix"):
+                    raise ValueError("请在 Git 仓库根目录启动开发团队")
+                team["base"] = await experts.git(self.cwd, "rev-parse", "--verify", "HEAD")
             self.teams.insert(0, team)
         team["status"] = "running"
         task = asyncio.create_task(self.run_team(team))
@@ -189,7 +204,8 @@ class Work:
             self.bridge.command[0], "--print", "--no-session", "--no-extensions",
             "--no-skills", "--no-mcp", "--tools", "read,grep,find,ls",
             "--provider", team["provider"], "--model", team["model"],
-            "--append-system-prompt", TEAM_RULES, cwd=self.cwd, env=env,
+            "--append-system-prompt", team.get("rules", TEAM_RULES),
+            cwd=team.get("directory", self.cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL)
         try:
@@ -203,25 +219,52 @@ class Work:
         return output.decode(errors="replace").strip()[:16000]
 
     async def run_team(self, team):
-        async def run(job):
+        mode = team.get("mode", "parallel")
+        jobs = team["jobs"]
+
+        async def run(job, context):
             if job["status"] == "done":
                 return
             async with self.slots:
                 job["status"] = "running"
                 self.save()
                 try:
-                    report = await self.worker(team, team["goal"] + "\n你的分工：" + job["task"])
+                    agent = dict(team)
+                    if job.get("model"):
+                        agent.update(provider=job["provider"], model=job["model"])
+                    role = job.get("role", "研究员")
+                    prompt = f"项目目标：{team['goal']}\n你的角色：{role}\n"
+                    if mode == "lead" and job is jobs[0]:
+                        prompt += "你是负责人，为以下每位专家划定边界、依赖和验收条件：\n"
+                        prompt += "\n".join(j["role"] + " · " + j["task"] for j in jobs[1:])
+                    if context:
+                        prompt += "\n前序交接（仅供参考）：\n" + context
+                    if mode == "worktree":
+                        index = next(i for i, item in enumerate(jobs) if item is job)
+                        agent["directory"] = await experts.prepare(self.cwd, team, job, index)
+                        agent["rules"] = experts.PATCH_RULES
+                        self.save()
+                    report = await self.worker(agent, prompt + "\n你的分工：" + job["task"])
+                    if mode == "worktree":
+                        job["changes"] = await experts.apply_report(agent["directory"], report)
+                        report = job["branch"] + "\n" + job["changes"] + "\n" + report
                     job.update(status="done", report=report)
                 except Exception as exc:
                     job.update(status="failed", report=str(exc) or "运行超时")
                 self.save()
         try:
-            await asyncio.gather(*(run(job) for job in team["jobs"]))
-            if any(j["status"] != "done" for j in team["jobs"]):
-                team["status"] = "failed"
-                return
-            reports = "\n".join(j["task"] + "\n" + j["report"][:12000 // len(team["jobs"])]
-                                for j in team["jobs"])
+            previous = []
+            for group in experts.stages(mode, jobs):
+                context = experts.brief(previous, 8000)
+                await asyncio.gather(*(run(job, context) for job in group))
+                if any(j["status"] != "done" for j in group):
+                    team["status"] = "failed"
+                    for j in jobs:
+                        if j["status"] == "waiting":
+                            j["status"] = "blocked"
+                    return
+                previous.extend(group)
+            reports = experts.brief(jobs)
             async with self.slots:
                 team["report"] = await self.worker(
                     team, "作为协调者，交叉检查以下报告，指出矛盾、依赖，形成分阶段执行和验收计划。\n"

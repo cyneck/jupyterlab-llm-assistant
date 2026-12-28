@@ -23,6 +23,8 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
         async def rpc(payload, **kwargs):
             if payload["type"] == "get_state":
                 return dict(success=True, data=self.state)
+            if payload["type"] == "get_available_models":
+                return dict(success=True, data={"models":[self.state["model"]]})
             self.sent.append(payload)
             return dict(success=True, data={"disposition": "started"})
 
@@ -102,3 +104,72 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["maxRetries"],5)
         with self.assertRaises(ConfigError):
             save_retry(self.path, dict(retry,maxRetries=100))
+
+    async def test_pipeline_blocks_then_resumes_with_context(self):
+        seen = []
+        async def worker(team, prompt):
+            seen.append(prompt)
+            if len(seen) == 2:
+                raise ValueError("temporary")
+            return "checkpoint-" + str(len(seen))
+        self.work.worker = worker
+        await self.work.change(dict(action="team", mode="pipeline", goal="test", parts="A\nB\nC"))
+        team = self.work.teams[0]
+        await self.work.tasks[team["id"]]
+        self.assertEqual([j["status"] for j in team["jobs"]], ["done", "failed", "blocked"])
+        await self.work.change(dict(action="restart", id=team["id"]))
+        await self.work.tasks[team["id"]]
+        self.assertIn("checkpoint-1", seen[2])
+        self.assertIn("checkpoint-3", seen[3])
+        self.assertEqual(team["status"], "done")
+
+    async def test_lead_plans_then_fans_out(self):
+        seen = []
+        async def worker(team, prompt):
+            seen.append(prompt)
+            return "plan" if len(seen) == 1 else "expert-delivery"
+        self.work.worker = worker
+        members = [dict(role=role, task=role) for role in ("lead", "client", "server")]
+        await self.work.change(dict(action="team", mode="lead", goal="test", experts=members))
+        team = self.work.teams[0]
+        await self.work.tasks[team["id"]]
+        self.assertIn("client", seen[0])
+        self.assertIn("server", seen[0])
+        for prompt in seen[1:3]:
+            self.assertIn("plan", prompt)
+            self.assertNotIn("expert-delivery", prompt)
+        self.assertIn("expert-delivery", seen[-1])
+
+    async def test_invalid_rosters(self):
+        for mode in ("unknown", "lead", "worktree"):
+            with self.assertRaises(ValueError):
+                await self.work.change(dict(action="team", mode=mode, goal="test", parts="one"))
+        with self.assertRaises(ValueError):
+            await self.work.change(dict(action="team", goal="test",
+                                        experts=[dict(role="test", task="test", model="other", provider="fake")]))
+
+    async def test_worktree_patch_isolated(self):
+        from pi_rpc.experts import git
+        repo = self.path / "repo"
+        repo.mkdir()
+        self.bridge.cwd = str(repo)
+        self.work = Work(self.bridge)
+        await git(repo, "init", "-q")
+        (repo / "sample").write_text("old\n")
+        await git(repo, "add", "sample")
+        await git(repo, "-c", "user.name=Team", "-c", "user.email=test@example.org",
+                  "commit", "-qm", "base")
+        async def worker(agent, prompt):
+            if "directory" not in agent:
+                return "summary"
+            return "```diff\n--- a/sample\n+++ b/sample\n@@ -1 +1 @@\n-old\n+new\n```"
+        self.work.worker = worker
+        await self.work.change(dict(action="team", mode="worktree", goal="test",
+                                    parts="one\ntwo", confirmWorktree=True))
+        team = self.work.teams[0]
+        await self.work.tasks[team["id"]]
+        self.assertEqual(team["status"], "done", team)
+        self.assertEqual(len({j["branch"] for j in team["jobs"]}), 2)
+        for job in team["jobs"]:
+            self.assertEqual((Path(job["worktree"]) / "sample").read_text(), "new\n")
+        self.assertEqual((repo / "sample").read_text(), "old\n")

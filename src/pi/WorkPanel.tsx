@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { PiRpcApi, Team, WorkState } from './api';
+import { PiRpcApi, Team, WorkState, Expert, TeamMode, PiModelInfo } from './api';
 
 interface Entry {
   id: string;
@@ -84,43 +84,147 @@ export function SessionTree({ api, fork, locked }: {
 }
 
 interface TeamProps {
+  models: PiModelInfo[];
   work: WorkState;
   act: (change: Record<string, unknown>) => Promise<void>;
   draft: (text: string) => void;
 }
 
 const labels: Record<string, string> = {
-  waiting: '等待', running: '运行中', cancelled: '已停止', failed: '失败',
+  blocked: '等待前序', waiting: '等待', running: '运行中', cancelled: '已停止', failed: '失败',
   interrupted: '中断', done: '完成'
 };
 
-export function TeamPanel({work, act, draft}: TeamProps) {
+const modes: Record<TeamMode, {title: string; scene: string; flow: string; members: Expert[]}> = {
+  parallel: {
+    title: '并行会诊', scene: '排障 · 方案评审', flow: '各专家独立分析，协调者对比结论并指出分歧。',
+    members: [
+      {role:'代码研究员', task:'定位影响范围、相关文件与依赖'},
+      {role:'风险分析师', task:'识别失败场景和回滚风险'},
+      {role:'测试专家', task:'设计回归测试与验收清单'}
+    ]
+  },
+  pipeline: {
+    title: '串行流水线', scene: '需求 · 设计 · 验收', flow: '按名单逐项交接，后序专家读取前序报告。失败时暂停后续步骤。',
+    members: [
+      {role:'产品专家', task:'澄清需求边界和验收标准'},
+      {role:'架构师', task:'依据需求给出接口、模块和迁移方案'},
+      {role:'质量专家', task:'逐条核对需求与设计，补充验收用例'}
+    ]
+  },
+  lead: {
+    title: '负责人统筹', scene: '跨模块 · 长周期项目', flow: '首位专家先拆解里程碑，其余专家根据规划并行细化，协调者汇总依赖。',
+    members: [
+      {role:'技术负责人', task:'拆解目标，确定接口契约、关键路径与检查点'},
+      {role:'前端专家', task:'按规划细化交互状态和接口调用'},
+      {role:'后端专家', task:'按规划细化数据模型和 API'},
+      {role:'交付专家', task:'制定分阶段验证、回滚与交接计划'}
+    ]
+  },
+  worktree: {
+    title:'隔离开发', scene:'独立模块 · 并行编码', flow:'每人从同一 HEAD 创建独立 Git 工作树。系统检查并应用专家补丁，不含未提交修改，不自动提交或合并。',
+    members:[
+      {role:'功能开发工程师',task:'实现目标功能的最小代码修改，不修改测试'},
+      {role:'测试工程师',task:'为验收标准编写回归用例，只修改测试文件'}
+    ]
+  }
+};
+
+export function TeamPanel({work, act, draft, models}: TeamProps) {
   const [goal, setGoal] = useState('');
-  const [parts, setParts] = useState('定位影响范围和代码依赖\n分析实现步骤与潜在风险\n设计回归测试及验收清单');
+  const [mode, setMode] = useState<TeamMode>('parallel');
+  const [rosters, setRosters] = useState<Partial<Record<TeamMode, Expert[]>>>({});
   const [saving, setSaving] = useState(false);
-  const handoff = (team: Team) => draft(work.handoff + '\n项目目标：' + team.goal + '\n协调报告：\n' + team.report);
-  return <div className="pi-rpc-config-body pi-team">
-    <h3>团队任务</h3>
-    <p>当前模型 · 最多 2 名只读子代理并行，完成后由协调代理汇总。关闭页面后服务端继续工作。</p>
-    <textarea className="pi-rpc-input" placeholder="项目目标和验收条件" rows={3}
-      value={goal} onChange={e => setGoal(e.target.value)} />
-    <label>每行一项分工，最多 12 项
-      <textarea className="pi-rpc-input" rows={5} value={parts} onChange={e => setParts(e.target.value)} />
-    </label>
-    <button className="pi-rpc-button pi-rpc-primary" disabled={saving || !goal.trim() || !parts.trim()}
-      onClick={async () => {
-        setSaving(true);
-        try { await act({action:'team',goal,parts}); setGoal(''); }
-        catch { /* Parent displays the request error. */ }
-        finally { setSaving(false); }
-      }}>启动协作</button>
-    {work.teams.map(team => <section key={team.id}>
+  const [tracking, setTracking] = useState(false);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const showTasks = (value: boolean) => {
+    setTracking(value);
+    panel.current?.scrollTo(0, 0);
+  };
+  const experts = rosters[mode] || modes[mode].members;
+  const update = (members: Expert[]) => setRosters(prev => ({...prev, [mode]:members}));
+  const edit = (i: number, fields: Partial<Expert>) =>
+    update(experts.map((member,j) => i === j ? {...member,...fields} : member));
+  const handoff = (team: Team) => draft([work.handoff, '项目目标：' + team.goal,
+    ...team.jobs.filter(j => j.worktree).map(j => j.role + ' · ' + j.worktree + '\n' + j.changes),
+    '协调报告：\n' + team.report].join('\n'));
+  return <div ref={panel} className="pi-rpc-config-body pi-team">
+    <div className="pi-scope pi-team-tabs">
+      <button aria-pressed={!tracking} onClick={() => showTasks(false)}>组建团队</button>
+      <button aria-pressed={tracking} onClick={() => showTasks(true)}>任务进度 · {work.teams.length}</button>
+    </div>
+    <div hidden={tracking}>
+      <textarea className="pi-rpc-input" placeholder="项目目标和验收条件" rows={3}
+        value={goal} onChange={e => setGoal(e.target.value)} />
+      <div className="pi-mode-grid">
+        {(Object.keys(modes) as TeamMode[]).map(key => <button key={key} aria-pressed={mode===key}
+          onClick={() => setMode(key)}>
+          <strong>{modes[key].title}</strong><small>{modes[key].scene}</small>
+        </button>)}
+      </div>
+      <p>{modes[mode].flow}</p>
+      <div className="pi-history-head">专家阵容 · {experts.length}/12
+        <button onClick={() => update(modes[mode].members)}>恢复预设</button>
+      </div>
+      {experts.map((member,i) => <div className="pi-expert" key={i}>
+        <div>
+          <small>{mode==='lead' && !i ? '负责人' : i+1}</small>
+          <input aria-label={'专家角色 '+(i+1)} value={member.role} maxLength={64} placeholder="专家角色"
+            onChange={e => edit(i,{role:e.target.value})}/>
+          <button title="上移" disabled={!i} onClick={() => {
+            const next = [...experts];
+            [next[i-1],next[i]] = [next[i],next[i-1]];
+            update(next);
+          }}>↑</button>
+          <button title="移除专家" disabled={experts.length <= (mode==='lead'?2:1)}
+            onClick={() => update(experts.filter((_,j) => j!==i))}>×</button>
+        </div>
+        <textarea className="pi-rpc-input" aria-label={'专家职责 '+(i+1)} rows={2} placeholder="职责、范围与交付物"
+          value={member.task} onChange={e => edit(i,{task:e.target.value})}/>
+        <select aria-label={'专家模型 '+(i+1)} className="pi-rpc-select"
+          value={member.model ? JSON.stringify([member.provider,member.model]) : ''}
+          onChange={e => {
+            const [provider,model] = e.target.value ? JSON.parse(e.target.value) : [];
+            edit(i,{model,provider});
+          }}>
+          <option value="">跟随当前模型</option>
+          {models.map(m => <option key={m.provider+'/'+m.id} value={JSON.stringify([m.provider,m.id])}>{m.provider} / {m.id}</option>)}
+        </select>
+      </div>)}
+      <button className="pi-rpc-link" disabled={experts.length>=12}
+        onClick={() => update([...experts,{role:'',task:''}])}>＋ 添加专家</button>
+      <div className="pi-history-head">
+        <small>{mode==='worktree' ? '独立补丁' : '只读分析'} · {mode==='pipeline' ? '串行' : '最多 2 人并行'} · 协调者汇总</small>
+        <button className="pi-rpc-button pi-rpc-primary"
+          disabled={saving || !goal.trim() || experts.some(e => !e.role.trim() || !e.task.trim())}
+          onClick={async () => {
+            if (mode==='worktree' && !window.confirm('将创建 ' + experts.length + ' 个独立分支和工作树，并在其中应用补丁。继续？')) return;
+            setSaving(true);
+            try { await act({action:'team',goal,mode,experts,confirmWorktree:mode==='worktree'}); setGoal(''); showTasks(true); }
+            catch { /* The panel displays server errors. */ }
+            finally { setSaving(false); }
+          }}>启动协作</button>
+      </div>
+    </div>
+    {tracking && !work.teams.length && <p>还没有团队任务。</p>}
+    {tracking && work.teams.map(team => <section key={team.id}>
+      <small>{modes[team.mode || 'parallel'].title} · {team.jobs.length} 人</small>
       <strong>{team.goal}</strong>
+      <button onClick={() => {
+        const key = team.mode || 'parallel';
+        setMode(key);
+        setRosters(prev => ({ ...prev, [key]: team.jobs.map(({role,task,model,provider}) =>
+          ({role:role || '研究员', task, model, provider})) }));
+        showTasks(false);
+      }}>复用阵容</button>
       <p>{team.model} · {new Date(team.created * 1000).toLocaleString()}</p>
       <progress max={team.jobs.length + 1} value={team.jobs.filter(j => j.status === 'done').length + Number(team.status === 'done')} />
       <span> {labels[team.status]}</span>
       {team.jobs.map((j,i) => <details key={i}>
-        <summary>{labels[j.status]} · {j.task}</summary><pre>{j.report}</pre>
+        <summary>{labels[j.status]} · {j.role || '研究员'} · {j.task}</summary>
+        <small>{j.model || team.model}</small>
+        {j.worktree && <pre>{j.branch}{'\n'}{j.worktree}{'\n'}{j.changes}</pre>}
+        <pre>{j.report}</pre>
       </details>)}
       {team.report && <details><summary>协调报告</summary><pre>{team.report}</pre></details>}
       {team.status === 'running' ?
@@ -129,7 +233,7 @@ export function TeamPanel({work, act, draft}: TeamProps) {
           {team.status === 'done' ? <button onClick={() => handoff(team)}>交接到主会话草稿</button> :
             <button onClick={() => void act({action:'restart',id:team.id}).catch(() => {})}>从检查点恢复</button>}
           <button onClick={() => {
-            if (window.confirm('删除此任务及报告？')) void act({action:'delete',id:team.id}).catch(() => {});
+            if (window.confirm('删除任务和报告？已有 Git 工作树及分支会保留。')) void act({action:'delete',id:team.id}).catch(() => {});
           }}>删除</button>
         </>}
     </section>)}

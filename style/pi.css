@@ -1015,3 +1015,29 @@
 @container (max-width: 320px) {
   .pi-nav { flex-wrap: wrap; }
 }
+
+.pi-app-right.pi-team-pane { flex-basis: clamp(360px, 42%, 610px); }
+.pi-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pi-mode-grid button, .pi-expert {
+  border: 1px solid var(--jp-border-color2);
+  color: inherit; background: var(--jp-layout-color1);
+  padding: 10px; text-align: left; border-radius: 10px;
+}
+.pi-mode-grid button, .pi-expert button { cursor: pointer; }
+.pi-mode-grid button[aria-pressed=true] { color: var(--pi-accent); border-color: currentColor; background: var(--pi-tint); }
+.pi-team small { color: var(--jp-content-font-color2); display: block; }
+.pi-expert { margin-bottom: 8px; }
+.pi-expert > div { display: flex; align-items: center; gap: 6px; }
+.pi-expert input, .pi-expert button { border: none; background: transparent; color: inherit; }
+.pi-expert input { min-width: 0; flex: 1; font-weight: 600; }
+.pi-expert button:disabled { opacity: .35; }
+.pi-expert .pi-rpc-select { width: 100%; }
+.pi-team .pi-history-head .pi-rpc-primary { background: var(--pi-accent); color: var(--jp-layout-color1); }
+.pi-team .pi-history-head .pi-rpc-primary:disabled { opacity: .5; }
+
+.pi-team-tabs { position: sticky; top: -12px; padding: 10px 0; background: var(--jp-layout-color1); z-index: 1; }
+.pi-team section > strong { display: block; }
+@container (max-width: 330px) {
+  .pi-mode-grid { grid-template-columns: 1fr; }
+  .pi-team-tabs button { padding-inline: 6px; }
+}

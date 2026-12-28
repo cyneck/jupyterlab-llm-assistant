@@ -205,9 +205,12 @@ export interface PiAssistantEvent {
 
 export interface PiCommand { name: string; description: string; source?: string }
 export interface MarketPackage { name: string; version: string; description: string; author: string }
+export interface Expert { role: string; task: string; model?: string; provider?: string }
+export type TeamMode = 'parallel' | 'pipeline' | 'lead' | 'worktree';
 export interface Team {
+  mode?: TeamMode; base?: string;
   id: string; goal: string; status: string; created: number; model: string; report: string;
-  jobs: {task: string; status: string; report: string}[];
+  jobs: (Expert & {status: string; report: string; worktree?: string; branch?: string; changes?: string})[];
 }
 export interface WorkState {
   queue: {id: string; text: string; count: number}[];
