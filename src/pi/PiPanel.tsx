@@ -3,13 +3,13 @@
  * M2a: session workspace, branching, model/context controls and extension UI.
  */
 
+import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ReactWidget } from '@jupyterlab/apputils';
 import { Panel } from '@lumino/widgets';
 import {
   PiAssistantEvent,
   PiExtensionUiRequest,
-  PiForkMessage,
   PiModelInfo,
   PiRpcApi,
   PiSessionInfo,
@@ -18,6 +18,7 @@ import {
 } from './api';
 import { FileGitPanel } from './FileGitPanel';
 import { ModelConfigPanel } from './ModelConfigPanel';
+import { Attachment, Composer, promptWithFiles } from './Composer';
 import { SessionWorkspace, SessionWorkspaceProps } from './SessionWorkspace';
 
 interface ToolEntry {
@@ -25,6 +26,7 @@ interface ToolEntry {
   name: string;
   status: 'running' | 'done' | 'error';
   detail: string;
+  args?: string;
 }
 
 interface ChatItem {
@@ -32,9 +34,18 @@ interface ChatItem {
   role: 'user' | 'assistant' | 'system';
   text: string;
   tools: ToolEntry[];
+  thinking?: string;
+  model?: string;
+  tokens?: number;
+  images?: Attachment[];
 }
 
-type SendMode = 'prompt' | 'steer' | 'follow_up';
+interface Pending { id: string; text: string; files: Attachment[] }
+
+function metadata(message: Record<string, unknown>) {
+  const usage = message.usage as { output?: number } | undefined;
+  return { model: message.model as string | undefined, tokens: usage?.output };
+}
 
 function summarize(value: unknown): string {
   if (value === undefined || value === null) {
@@ -75,7 +86,14 @@ function extractAssistantText(message: unknown): string | null {
     .join('');
 }
 
+function thinkingText(message: unknown): string {
+  const blocks = (message as { content?: unknown })?.content;
+  return Array.isArray(blocks) ? blocks.filter(b => b?.type === 'thinking' && !b.redacted)
+    .map(b => typeof b.thinking === 'string' ? b.thinking : '').join('\n') : '';
+}
+
 function messagesToItems(messages: unknown[]): ChatItem[] {
+  const calls = new Map<string, ToolEntry>();
   const result: ChatItem[] = [];
   messages.forEach((raw, index) => {
     const message = raw as Record<string, unknown> | undefined;
@@ -83,6 +101,16 @@ function messagesToItems(messages: unknown[]): ChatItem[] {
       return;
     }
     const role = message.role;
+    if (role === 'toolResult') {
+      const call = calls.get(String(message.toolCallId));
+      if (call) {
+        call.status = message.isError ? 'error' : 'done';
+        call.detail += '\n' + summarize(message);
+      }
+      return;
+    }
+    const tools: ToolEntry[] = [];
+    const thinking = thinkingText(message);
     if (role !== 'user' && role !== 'assistant') {
       return;
     }
@@ -95,7 +123,11 @@ function messagesToItems(messages: unknown[]): ChatItem[] {
               return b.text;
             }
             if (b.type === 'toolCall' && typeof b.name === 'string') {
-              return `\n[工具调用: ${b.name}]`;
+              const call: ToolEntry = { id: String(b.id || index + '-' + tools.length),
+                name: b.name, status: 'done', detail: summarize(b.arguments) };
+              tools.push(call);
+              calls.set(call.id, call);
+              return '';
             }
             return '';
           })
@@ -103,12 +135,16 @@ function messagesToItems(messages: unknown[]): ChatItem[] {
       : typeof content === 'string'
       ? content
       : '';
-    if (text.trim()) {
+    const images: Attachment[] = Array.isArray(content) ? content
+      .filter(b => b?.type === 'image' && /^image\/(png|jpeg|gif|webp)$/.test(b.mimeType))
+      .map((image, i) => ({ name: '图片 ' + (i + 1), image })) : [];
+    if (text.trim() || images.length || tools.length || thinking) {
       result.push({
+        thinking, images, ...metadata(message),
         id: `hist-${index}`,
         role,
         text,
-        tools: []
+        tools
       });
     }
   });
@@ -132,13 +168,16 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const counterRef = useRef(0);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
-  const [sendMode, setSendMode] = useState<SendMode>('prompt');
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [queue, setQueue] = useState<Pending[]>([]);
+  const [posting, setPosting] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<PiStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<PiSessionInfo[]>([]);
   const [activeSessionFile, setActiveSessionFile] = useState<string | null>(null);
-  const [forkMessages, setForkMessages] = useState<PiForkMessage[]>([]);
   const [models, setModels] = useState<PiModelInfo[]>([]);
   const [currentModel, setCurrentModel] = useState('');
   const [thinkingLevel, setThinkingLevel] = useState('off');
@@ -146,6 +185,9 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const [dialog, setDialog] = useState<PiExtensionUiRequest | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
+  const [pane, setPane] = useState<'sessions' | 'files' | 'config' | null>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const follow = useRef(true);
   const [rightTab, setRightTab] = useState<'files' | 'config'>('files');
   const [dialogValue, setDialogValue] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
@@ -234,16 +276,48 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
 
   const handleEvent = useCallback(
     (event: PiAssistantEvent) => {
+      const message = event.message as { role?: string; errorMessage?: string } | undefined;
+      if (event.type === 'compaction_start' || event.type === 'auto_compaction_start') {
+        setCompacting(true);
+        return;
+      }
+      if (event.type === 'compaction_end' || event.type === 'auto_compaction_end') {
+        setCompacting(false);
+        if (event.errorMessage) setError(String(event.errorMessage));
+        if (event.result) void loadMessages();
+        void refreshAll();
+        return;
+      }
+      if (event.type === 'message_start' && message?.role === 'assistant') {
+        const item: ChatItem = { id: nextId(), role: 'assistant', text: '', tools: [] };
+        setItems(prev => [...prev, item]);
+        return;
+      }
+      if (event.type === 'agent_start') setBusy(true);
+      if (event.type === 'message_start' && message?.role === 'user') {
+        const entries = messagesToItems([event.message]);
+        setItems(prev => [...prev, ...entries.map(item => ({ ...item, id: nextId() }))]);
+        return;
+      }
       const sub = event.assistantMessageEvent;
+      if (event.type === 'message_update' && sub?.type === 'thinking_delta' && sub.delta) {
+        ensureAssistant(item => ({ ...item, thinking: (item.thinking || '') + sub.delta }));
+        return;
+      }
       if (event.type === 'message_update' && sub?.type === 'text_delta' && sub.delta) {
         const delta = sub.delta;
         ensureAssistant(item => ({ ...item, text: item.text + delta }));
         return;
       }
-      if (event.type === 'message_end') {
+      if (event.type === 'message_end' && message?.role === 'assistant') {
+        if (message.errorMessage) {
+          setPaused(true);
+          setError(message.errorMessage);
+          return;
+        }
         const text = extractAssistantText(event.message);
         if (text !== null) {
-          ensureAssistant(item => ({ ...item, text }));
+          ensureAssistant(item => ({ ...item, text, thinking: thinkingText(message), ...metadata(message) }));
         }
         return;
       }
@@ -253,7 +327,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
         const detail = summarize(event.args);
         ensureAssistant(item => ({
           ...item,
-          tools: [...item.tools, { id, name, status: 'running', detail }]
+          tools: [...item.tools, { id, name, status: 'running', args: detail, detail: '' }]
         }));
         return;
       }
@@ -305,9 +379,11 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
         return;
       }
       if (event.type === 'agent_settled' || event.type === 'pi_rpc_process_exit') {
+        setCompacting(false);
         setBusy(false);
         void refreshAll();
         if (event.type === 'pi_rpc_process_exit') {
+          setPaused(true);
           appendSystem('pi 进程已退出，发送下一条消息时将自动重启。');
         }
         return;
@@ -315,6 +391,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       if (event.type === 'response' && event.command === 'prompt') {
         if (event.success === false) {
           setBusy(false);
+          setPaused(true);
           setError(event.error || 'pi RPC command failed');
         } else {
           // Per pi RPC docs, "handled" means no run started and no
@@ -327,12 +404,15 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
         }
       }
     },
-    [appendSystem, ensureAssistant, nextId, refreshAll]
+    [appendSystem, ensureAssistant, loadMessages, nextId, refreshAll]
   );
 
   useEffect(() => {
     let mounted = true;
     const source = apiRef.current.subscribe(handleEvent);
+    void apiRef.current.command<{ isStreaming: boolean; isCompacting: boolean }>({ type: 'get_state' })
+      .then(state => { if (mounted) { setBusy(state.isStreaming); setCompacting(state.isCompacting); } })
+      .catch(err => setError(String(err)));
     void refreshAll().then(() => {
       if (mounted) {
         void loadMessages();
@@ -345,36 +425,52 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   }, [handleEvent, loadMessages, refreshAll]);
 
   useEffect(() => {
-    if (listRef.current) {
+    if (follow.current && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [items]);
 
-  const send = useCallback(async () => {
-    const message = input.trim();
-    if (!message || (busy && sendMode === 'prompt')) {
-      return;
-    }
+  const dispatch = useCallback(async (entry: Pending, insert = false) => {
+    setPosting(true);
     setError(null);
-    setInput('');
     setBusy(true);
-    if (sendMode === 'prompt') {
-      setItems(prev => [...prev, { id: nextId(), role: 'user', text: message, tools: [] }]);
-    }
+    follow.current = true;
     try {
-      await apiRef.current.command({ type: sendMode, message });
-      if (sendMode !== 'prompt') {
-        setSendMode('prompt');
-      }
+      const result = await apiRef.current.command<{ disposition?: string }>({
+        type: 'prompt', message: promptWithFiles(entry.text, entry.files),
+        images: entry.files.flatMap(f => f.image ? [f.image] : []),
+        streamingBehavior: insert ? 'steer' : 'followUp'
+      });
+      setQueue(prev => prev.filter(q => q.id !== entry.id));
+      if (!insert) setPaused(false);
+      if (result.disposition === 'handled' && !insert) setBusy(false);
     } catch (err) {
-      setBusy(false);
+      setPaused(true);
+      if (!insert) setBusy(false);
       setError(String(err));
+    } finally {
+      setPosting(false);
     }
-  }, [busy, input, nextId, sendMode]);
+  }, []);
 
-  const abort = useCallback(async () => {
+  useEffect(() => {
+    if (!busy && !compacting && !posting && !paused && queue.length) void dispatch(queue[0]);
+  }, [busy, compacting, posting, paused, queue, dispatch]);
+
+  const send = () => {
+    const text = input.trim();
+    if (!text && !files.length) return;
+    const entry = { id: nextId(), text, files };
+    setFiles([]);
+    setQueue(prev => [...prev, entry]);
+    setInput('');
+    setPaused(false);
+  };
+
+  const abort = async () => {
+    setPaused(true);
     await runCommand({ type: 'abort' });
-  }, [runCommand]);
+  };
 
   const answerDialog = useCallback(
     async (payload: Record<string, unknown>) => {
@@ -391,11 +487,15 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   );
 
   const onNew = useCallback(() => {
+    setPane(null);
+    follow.current = true;
     void runCommand({ type: 'new_session' }, loadMessages);
   }, [loadMessages, runCommand]);
 
   const onSwitch = useCallback(
     (sessionFile: string) => {
+      setPane(null);
+      follow.current = true;
       void runCommand({ type: 'switch_session', sessionPath: sessionFile }, loadMessages);
     },
     [loadMessages, runCommand]
@@ -454,32 +554,47 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     })();
   }, [appendSystem]);
 
-  const onFork = useCallback(
-    (entryId: string) => {
-      void runCommand({ type: 'fork', entryId }, loadMessages);
-    },
-    [loadMessages, runCommand]
-  );
-
-  const onClone = useCallback(() => {
-    void runCommand({ type: 'clone' }, loadMessages);
-  }, [loadMessages, runCommand]);
-
-  const onLoadForks = useCallback(() => {
-    void (async () => {
-      try {
-        const data = await apiRef.current.command<{ messages?: PiForkMessage[] }>({
-          type: 'get_fork_messages'
-        });
-        setForkMessages(data.messages || []);
-      } catch (err) {
-        setError(String(err));
+  const branch = async (remaining: number) => {
+    setPosting(true);
+    setError(null);
+    try {
+      const api = apiRef.current;
+      let command: Record<string, unknown> = { type: 'clone' };
+      if (remaining) {
+        // Follow the active leaf only. Other branches can contain identical prompts.
+        type Node = { entry: { id: string; parentId?: string; message?: { role: string } }; children: Node[] };
+        const { tree, leafId } = await api.command<{ tree: Node[]; leafId: string }>({ type: 'get_tree' });
+        const entries = new Map<string, Node['entry']>();
+        const stack = [...tree];
+        while (stack.length) {
+          const node = stack.pop()!;
+          entries.set(node.entry.id, node.entry);
+          stack.push(...node.children);
+        }
+        let cursor = entries.get(leafId);
+        while (cursor) {
+          if (cursor.message?.role === 'user' && --remaining === 0) break;
+          cursor = cursor.parentId ? entries.get(cursor.parentId) : undefined;
+        }
+        if (!cursor) throw new Error('未找到分支位置，请刷新会话');
+        command = { type: 'fork', entryId: cursor.id };
       }
-    })();
-  }, []);
+      const result = await api.command<{ cancelled?: boolean }>(command);
+      if (result.cancelled) return;
+      await loadMessages();
+      await refreshAll();
+      follow.current = true;
+      editor.current?.focus();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setPosting(false);
+    }
+  };
 
   const onCompact = useCallback(() => {
-    void runCommand({ type: 'compact' }, loadMessages);
+    setPosting(true);
+    void runCommand({ type: 'compact' }, loadMessages).finally(() => setPosting(false));
   }, [loadMessages, runCommand]);
 
   const onSelectModel = useCallback(
@@ -508,7 +623,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const sessionProps: SessionWorkspaceProps = {
     sessions,
     activeSessionFile,
-    forkMessages,
+    busy: busy || compacting || posting || queue.length > 0,
     models,
     currentModel,
     thinkingLevel,
@@ -519,28 +634,49 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     onRename,
     onDelete,
     onExport,
-    onFork,
-    onClone,
-    onLoadForks,
     onSelectModel,
     onSelectThinking,
     onCompact
   };
 
-  const insertPath = (path: string) =>
-    setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `);
+  const draft = (value: string) => {
+    setPane(null);
+    setInput(prev => prev ? prev + '\n' + value : value);
+    editor.current?.focus();
+  };
 
-  const stream = <MessageStream items={items} listRef={listRef} />;
+  const insertPath = (path: string) => {
+    setPane(null);
+    editor.current?.focus();
+    setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `);
+  };
+
+  const stream = <MessageStream items={items} listRef={listRef} follow={follow} draft={draft} restore={added => setFiles(prev => [...prev, ...added])} branch={branch} locked={sessionProps.busy} />;
   const composer = (
-    <Composer
-      input={input}
-      setInput={setInput}
-      send={send}
-      sendMode={sendMode}
-      setSendMode={setSendMode}
-      busy={busy}
-      abort={abort}
-    />
+    <>
+      {!!queue.length && <div className="pi-queue">
+        {queue.map(q => <div key={q.id}>
+          <span title={q.text}>{paused ? '已暂停' : '完成后追加'} · {q.text}{q.files.length ? ' · 附件 ' + q.files.length : ''}</span>
+          <button disabled={posting} title={busy ? '即时插入' : '立即发送'}
+            onClick={() => void dispatch(q, busy)}>↥</button>
+          <button disabled={posting} title="撤回到输入框" onClick={() => {
+            setQueue(prev => prev.filter(item => item.id !== q.id));
+            setFiles(prev => [...prev, ...q.files]);
+            draft(q.text);
+          }}>×</button>
+        </div>)}
+      </div>}
+      <Composer api={apiRef.current} files={files} setFiles={setFiles}
+        actions={{
+          new: { description: '新建会话', run: onNew },
+          compact: { description: '压缩当前上下文', run: onCompact },
+          history: { description: '历史会话', run: () => setPane('sessions') },
+          files: { description: '文件与 Git', run: () => { setPane('files'); setRightTab('files'); } },
+          settings: { description: '模型与配置', run: () => { setPane('config'); setRightTab('config'); } },
+          ...(busy ? { stop: { description: '停止执行', run: () => void abort() } } : {})
+        }}
+        session={sessionProps} editor={editor} input={input} setInput={setInput} send={send} busy={busy} abort={abort} />
+    </>
   );
   const dialogNode = dialog ? (
     <DialogOverlay
@@ -551,29 +687,24 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     />
   ) : null;
 
-  const contextPercent = stats?.contextUsage?.percent;
+  const activeSession = sessions.find(session => session.sessionFile === activeSessionFile);
 
   if (layout === 'full') {
     return (
-      <div className="pi-app-root">
+      <div className="pi-app-root" onKeyDown={e => {
+        if (e.key === 'Escape' && !dialog) setPane(null);
+      }}>
         <header className="pi-app-header">
           <div className="pi-app-brand">
-            <span className="pi-app-brand-mark">π</span>
-            <span className="pi-app-brand-name">Pi Coding Agent</span>
+            <span className="pi-app-brand-mark" title="Pi Coding Agent">π</span>
+
           </div>
           <div className="pi-app-status">
             {status ? (
               status.available ? (
                 <>
-                  <span className="pi-app-chip" title="工作目录">cwd {status.cwd}</span>
-                  <span className="pi-app-chip" title="当前模型">
-                    {currentModel && currentModel !== 'unknown' ? currentModel : '未配置模型'}
-                  </span>
-                  {typeof contextPercent === 'number' && (
-                    <span className="pi-app-chip" title="上下文占用">
-                      上下文 {contextPercent.toFixed(1)}%
-                    </span>
-                  )}
+                  <span className="pi-app-chip" title={status.cwd}>{status.cwd.split(/[\\/]/).filter(Boolean).pop() || status.cwd}</span>
+                  <span className="pi-app-chip">{activeSession?.name || activeSession?.title || '新会话'}</span>
                 </>
               ) : (
                 <span className="pi-app-chip pi-app-chip-warn">未检测到 pi 命令</span>
@@ -582,36 +713,34 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
               <span className="pi-app-chip">连接中…</span>
             )}
           </div>
+          <nav className="pi-nav" aria-label="工作区">
+            {(['sessions', 'files', 'config'] as const).map(key => (
+              <button key={key} aria-pressed={pane === key} onClick={() => {
+                setPane(pane === key ? null : key);
+                if (key !== 'sessions') setRightTab(key);
+              }}>
+                {{ sessions: '历史会话', files: '文件 / Git', config: '配置' }[key]}
+              </button>
+            ))}
+            <span role="status">{compacting ? '压缩上下文中…' : busy ? '执行中…' : status?.available ? '已连接' : '未连接'}</span>
+          </nav>
           <div className="pi-app-header-actions">
-            <button className="pi-app-btn" onClick={onNew} title="新建独立会话">新建会话</button>
-            <button className="pi-app-btn" onClick={() => void refreshAll()} title="刷新状态">刷新</button>
+            <button className="pi-app-btn" disabled={sessionProps.busy} onClick={onNew} title="新建独立会话">＋<span> 新建会话</span></button>
+            <button className="pi-app-btn" onClick={() => void refreshAll()} title="刷新状态">↻</button>
           </div>
         </header>
+
+
         <div className="pi-app-body">
-          <aside className="pi-app-left">
-            <div className="pi-app-pane-title">会话工作区</div>
-            <SessionWorkspace {...sessionProps} variant="sidebar" />
+          <aside hidden={pane !== 'sessions'} className="pi-app-left">
+            <SessionWorkspace {...sessionProps} />
           </aside>
           <main className="pi-app-center">
             {error && <div className="pi-rpc-error">{error}</div>}
             {stream}
             {composer}
           </main>
-          <aside className="pi-app-right">
-            <div className="pi-app-tabs">
-              <button
-                className={`pi-app-tab${rightTab === 'files' ? ' pi-app-tab-active' : ''}`}
-                onClick={() => setRightTab('files')}
-              >
-                文件 / Git
-              </button>
-              <button
-                className={`pi-app-tab${rightTab === 'config' ? ' pi-app-tab-active' : ''}`}
-                onClick={() => setRightTab('config')}
-              >
-                配置中心
-              </button>
-            </div>
+          <aside hidden={pane !== 'files' && pane !== 'config'} className="pi-app-right">
             <div className="pi-app-tab-content">
               {rightTab === 'files' ? (
                 <FileGitPanel
@@ -619,14 +748,14 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
                   cwd={status?.cwd || ''}
                   onInsertPath={insertPath}
                   onApplied={onConfigApplied}
-                  onClose={() => setRightTab('config')}
+                  onClose={() => setPane(null)}
                   embedded
                 />
               ) : (
                 <ModelConfigPanel
                   api={apiRef.current}
                   onApplied={onConfigApplied}
-                  onClose={() => setRightTab('files')}
+                  onClose={() => setPane(null)}
                   embedded
                 />
               )}
@@ -683,7 +812,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
           >
             配置
           </button>
-          <button className="pi-rpc-button" onClick={onNew} title="新建独立会话">
+          <button className="pi-rpc-button" disabled={sessionProps.busy} onClick={onNew} title="新建独立会话">
             新建
           </button>
         </div>
@@ -713,83 +842,81 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
 const MessageStream: React.FC<{
   items: ChatItem[];
   listRef: React.RefObject<HTMLDivElement>;
-}> = ({ items, listRef }) => (
-  <div className="pi-rpc-messages" ref={listRef}>
+  follow: React.MutableRefObject<boolean>;
+  draft: (value: string) => void;
+  restore: (files: Attachment[]) => void;
+  branch: (remaining: number) => void;
+  locked: boolean;
+}> = ({ items, listRef, follow, draft, restore, branch, locked }) => (
+  <div className="pi-rpc-messages" ref={listRef} onScroll={e => {
+    const el = e.currentTarget;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }}>
     {items.length === 0 && (
       <div className="pi-rpc-empty">
-        输入任务，让 pi 在 notebook 工作目录中读取、修改文件并执行命令。
-      </div>
-    )}
-    {items.map(item => (
-      <div key={item.id} className={`pi-rpc-message pi-rpc-${item.role}`}>
-        {item.text && <div className="pi-rpc-text">{item.text}</div>}
-        {item.tools.map(tool => (
-          <div key={tool.id} className={`pi-rpc-tool pi-rpc-tool-${tool.status}`}>
-            <strong>{tool.name}</strong>
-            {tool.detail && <pre>{tool.detail}</pre>}
-          </div>
+        <b>π</b>
+        <h2>从哪里开始？</h2>
+        <p>Pi 可以读写当前目录的文件并执行命令。选择示例后可编辑再发送。</p>
+        {[
+          ['了解项目', '梳理当前项目的目录结构、入口和运行步骤。只读分析，不修改文件。'],
+          ['检查 Notebook', '检查当前目录中的 Notebook，指出可能导致运行失败的单元格并解释原因。'],
+          ['审查改动', '查看 Git 差异，按影响程度列出潜在问题和建议补充的测试。']
+        ].map(([label, prompt]) => (
+          <button key={label} onClick={() => draft(prompt)}>{label}<span>↗</span></button>
         ))}
       </div>
+    )}
+    <div className="pi-thread">
+    {items.map((item, index) => (
+      <div key={item.id} className={`pi-rpc-message pi-rpc-${item.role}`}>
+        {item.thinking && <details className="pi-rpc-tool pi-thinking">
+          <summary>思考过程</summary><pre>{item.thinking}</pre>
+        </details>}
+        {item.images?.map((f, i) => f.image && <img key={i} className="pi-message-image" alt={f.name}
+          src={'data:' + f.image.mimeType + ';base64,' + f.image.data} />)}
+        {item.text && <div className="pi-rpc-text">{item.role === 'assistant' ? <MarkdownRenderer content={item.text} /> : item.text}</div>}
+        {item.tools.map(tool => (
+          <details key={tool.id} className={`pi-rpc-tool pi-rpc-tool-${tool.status}`}>
+            <summary>{tool.name} · {{ running: '执行中', done: '完成', error: '失败' }[tool.status]}</summary>
+            {tool.args && <pre>{tool.args}</pre>}
+            {tool.detail && <pre>{tool.detail}</pre>}
+          </details>
+        ))}
+        {item.role !== 'system' && <div className="pi-message-actions">
+          {item.model && <small>{item.model}{item.tokens != null ? ' · ' + item.tokens + ' 输出 tokens' : ''}</small>}
+          {item.text && <CopyMessage text={item.text} />}
+          {item.role === 'user' && <button title="放回输入框编辑" onClick={() => {
+            draft(item.text);
+            restore(item.images || []);
+          }}><svg viewBox="0 0 20 20"><path d="M4 12L14 2l4 4-10 10-5 1zM12 4l4 4"/></svg></button>}
+        {item.role === 'assistant' && items[index + 1]?.role !== 'assistant' && (
+          <button className="pi-fork" disabled={locked} title="从这里创建分支，保留此前对话"
+            onClick={() => branch(items.slice(index + 1).filter(m => m.role === 'user').length)}>
+            <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.6">
+              <circle cx="5" cy="4" r="2"/><circle cx="15" cy="4" r="2"/><circle cx="5" cy="16" r="2"/>
+              <path d="M5 6v8m10-8c0 6-10 2-10 8"/>
+            </svg>
+          </button>
+        )}
+        </div>}
+      </div>
     ))}
-  </div>
-);
-
-interface ComposerProps {
-  input: string;
-  setInput: React.Dispatch<React.SetStateAction<string>>;
-  send: () => Promise<void>;
-  sendMode: SendMode;
-  setSendMode: React.Dispatch<React.SetStateAction<SendMode>>;
-  busy: boolean;
-  abort: () => Promise<void>;
-}
-
-const Composer: React.FC<ComposerProps> = ({
-  input,
-  setInput,
-  send,
-  sendMode,
-  setSendMode,
-  busy,
-  abort
-}) => (
-  <div className="pi-rpc-composer">
-    <textarea
-      value={input}
-      onChange={e => setInput(e.target.value)}
-      onKeyDown={e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          void send();
-        }
-      }}
-      placeholder="描述任务（Ctrl+Enter 发送）"
-      rows={3}
-    />
-    <div className="pi-rpc-actions">
-      <select
-        className="pi-rpc-select pi-rpc-select-sm"
-        value={sendMode}
-        onChange={e => setSendMode(e.target.value as SendMode)}
-        title="发送方式：prompt 新建回合；steer 运行中插入；follow_up 完成后追加"
-      >
-        <option value="prompt">prompt</option>
-        <option value="steer">steer</option>
-        <option value="follow_up">follow_up</option>
-      </select>
-      <button
-        className="pi-rpc-button pi-rpc-primary"
-        onClick={() => void send()}
-        disabled={busy || !input.trim() || (busy && sendMode === 'prompt')}
-      >
-        发送
-      </button>
-      <button className="pi-rpc-button" onClick={() => void abort()} disabled={!busy}>
-        停止
-      </button>
     </div>
   </div>
 );
+
+function CopyMessage({ text }: { text: string }) {
+  const [result, setResult] = useState('');
+  return <button title="复制消息" onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult('✓');
+    } catch {
+      setResult('复制失败');
+    }
+    window.setTimeout(() => setResult(''), 1600);
+  }}>{result || <svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 5V3H3v9h2"/></svg>}</button>;
+}
 
 interface DialogOverlayProps {
   dialog: PiExtensionUiRequest;

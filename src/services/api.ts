@@ -28,7 +28,7 @@ function getXsrfToken(): string {
 /**
  * Get base headers for API requests
  */
-function getHeaders(): Record<string, string> {
+export function getHeaders(): Record<string, string> {
   return {
     'Content-Type': 'application/json',
     'X-XSRFToken': getXsrfToken(),

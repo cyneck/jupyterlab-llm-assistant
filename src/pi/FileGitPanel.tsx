@@ -32,7 +32,7 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
   const [preview, setPreview] = useState<PiFileContent | null>(null);
   const [gitStatus, setGitStatus] = useState<PiGitStatus | null>(null);
   const [diff, setDiff] = useState<PiGitDiff | null>(null);
-  const [diffPath, setDiffPath] = useState('');
+  const [query, setQuery] = useState('');
   const [worktrees, setWorktrees] = useState<PiWorktree[]>([]);
   const [wtPath, setWtPath] = useState('');
   const [wtBranch, setWtBranch] = useState('');
@@ -46,6 +46,7 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
       setError(null);
       try {
         const result = await api.fileTree(path, 1);
+        setQuery('');
         setTree(result);
         setDir(path);
       } catch (err) {
@@ -104,7 +105,7 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
   };
 
   const onDiff = (path: string) => {
-    setDiffPath(path);
+
     setError(null);
     void (async () => {
       try {
@@ -192,46 +193,39 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
           className={`pi-rpc-link ${tab === 'git' ? 'pi-rpc-tab-active' : ''}`}
           onClick={() => setTab('git')}
         >
-          Git / Worktree
+          Git · {gitStatus?.changes.length || 0}
         </button>
+        {tab === 'git' && <button className="pi-rpc-link" title="刷新变更" onClick={() => { setDiff(null); void loadGit(); }}>↻</button>}
+        {embedded && <button className="pi-rpc-link" style={{ marginLeft: 'auto' }} onClick={onClose} title="关闭面板">×</button>}
       </div>
       <div className="pi-rpc-config-body">
         {tab === 'files' ? (
           <>
-            <div className="pi-rpc-hint pi-rpc-config-dir">工作目录：{cwd}</div>
-            <div className="pi-rpc-inline-actions" style={{ marginBottom: 8 }}>
-              <button className="pi-rpc-button" onClick={onParent} disabled={!dir}>
-                上级
-              </button>
-              <span className="pi-rpc-hint">/{dir}</span>
-              <button className="pi-rpc-link" onClick={() => void loadDir(dir)}>
-                刷新
-              </button>
-            </div>
-            <div className="pi-rpc-file-list">
-              {(tree?.entries || []).map(entry => (
-                <div
-                  key={entry.path}
-                  className="pi-rpc-file-row"
-                  onClick={() => onEntry(entry)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      onEntry(entry);
-                    }
-                  }}
-                >
-                  <span>{entry.type === 'dir' ? '📁 ' : '📄 '}{entry.name}</span>
-                  {entry.type === 'file' && (
-                    <span className="pi-rpc-hint">{entry.size} B</span>
-                  )}
-                </div>
-              ))}
-            </div>
+            {!preview && <>
+              <div className="pi-history-head">
+                <button onClick={onParent} disabled={!dir} title="上级目录">↑</button>
+                <button onClick={() => void loadDir('')} title={cwd}>根目录</button>
+                <span title={dir}>{dir}</span>
+                <button title="刷新目录" onClick={() => void loadDir(dir)}>↻</button>
+              </div>
+              <input className="pi-rpc-input" type="search" placeholder="筛选当前目录"
+                value={query} onChange={e => setQuery(e.target.value)} />
+              <div className="pi-rpc-file-list">
+                {(tree?.entries || []).filter(e => e.name.toLowerCase().includes(query.toLowerCase())).map(entry => (
+                  <div key={entry.path} className="pi-rpc-file-row">
+                    <button onClick={() => onEntry(entry)} title={entry.path}>
+                      {entry.type === 'dir' ? '▸ ' : '· '}{entry.name}
+                    </button>
+                    <button title={'引用 ' + entry.path} onClick={() => onInsertPath(entry.path)}>＠</button>
+                  </div>
+                ))}
+                <small className="pi-no-files">没有匹配的文件</small>
+              </div>
+            </>}
             {preview && (
               <div className="pi-rpc-preview">
                 <div className="pi-rpc-inline-actions">
+                  <button className="pi-rpc-link" onClick={() => setPreview(null)}>← 返回</button>
                   <strong className="pi-rpc-hint">{preview.path}</strong>
                   <button
                     className="pi-rpc-link"
@@ -247,7 +241,7 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
           </>
         ) : (
           <>
-            <div className="pi-rpc-config-section">
+            <div hidden={!!diff} className="pi-rpc-config-section">
               <label className="pi-rpc-field-label">
                 当前分支：{gitStatus?.branch || '（非 Git 仓库）'}
               </label>
@@ -279,18 +273,18 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
                 <div className="pi-rpc-inline-actions">
                   <strong className="pi-rpc-hint">diff: {diff.path || '全部'}</strong>
                   <button className="pi-rpc-link" onClick={() => setDiff(null)}>
-                    收起
+                    返回变更
                   </button>
                 </div>
-                {diff.staged && <pre className="pi-rpc-code">--- staged ---\n{diff.staged}</pre>}
-                {diff.unstaged && <pre className="pi-rpc-code">{diff.unstaged}</pre>}
+                {diff.staged && <><small>已暂存</small><DiffView text={diff.staged} /></>}
+                {diff.unstaged && <DiffView text={diff.unstaged} />}
                 {!diff.staged && !diff.unstaged && (
                   <div className="pi-rpc-hint">无差异。</div>
                 )}
               </div>
             )}
+            <details hidden={!!diff} className="pi-worktrees"><summary>工作树 · {worktrees.length}</summary>
             <div className="pi-rpc-config-section">
-              <label className="pi-rpc-field-label">Git Worktree</label>
               <div className="pi-rpc-provider-list">
                 {worktrees.map(wt => (
                   <div key={wt.path} className="pi-rpc-provider">
@@ -351,6 +345,7 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
                 创建 Worktree
               </button>
             </div>
+            </details>
           </>
         )}
         {notice && <div className="pi-rpc-config-ok">{notice}</div>}
@@ -361,3 +356,10 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
 };
 
 export default FileGitPanel;
+
+function DiffView({ text }: { text: string }) {
+  return <pre className="pi-rpc-code pi-diff">{text.split('\n').map((line, i) => {
+    const kind = line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : '';
+    return <span key={i} className={kind}>{line}{'\n'}</span>;
+  })}</pre>;
+}

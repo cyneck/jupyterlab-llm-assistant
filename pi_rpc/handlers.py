@@ -16,6 +16,7 @@ from jupyter_server.utils import url_path_join
 from tornado import web
 
 from .bridge import PiRpcBridge
+from . import preferences
 from .config import (
     ConfigError,
     delete_provider,
@@ -430,6 +431,53 @@ class PiResourcesMutationHandler(PiRpcBaseHandler):
         return data
 
 
+class PiPreferencesHandler(PiResourcesMutationHandler):
+    @web.authenticated
+    async def get(self):
+        try:
+            scope = self.get_argument("scope", "global")
+            root = preferences.directory(self.bridge, scope)
+            data = preferences.preferences(root)
+            query = self.get_argument("query", None)
+            if query is not None:
+                data["results"] = await preferences.search(query)
+            self._write_json(data)
+        except Exception as exc:
+            self._write_error(400, str(exc))
+
+    @web.authenticated
+    async def post(self):
+        payload = self._body()
+        if payload is None:
+            return
+        try:
+            scope = payload.get("scope")
+            root = preferences.directory(self.bridge, scope)
+            action = payload.get("action")
+            state = await self.bridge.send_command({"type": "get_state"}, wait_response=True, timeout=15)
+            state = state["data"]
+            if state.get("isStreaming") or state.get("isCompacting"):
+                raise ConfigError("请等待当前任务结束")
+            if action == "rules":
+                preferences.save_rules(root, payload)
+            elif action == "compaction":
+                preferences.save_compaction(root, state, payload.get("enabled"))
+            elif action in ("install", "remove"):
+                await preferences.change_package(self.bridge, scope, action, payload.get("source"))
+            else:
+                raise ConfigError("未知配置操作")
+            await self.bridge.shutdown()
+            if state.get("sessionFile"):
+                result = await self.bridge.send_command(
+                    {"type": "switch_session", "sessionPath": state["sessionFile"]},
+                    wait_response=True, timeout=60)
+                if not result.get("success"):
+                    raise ConfigError("配置已保存，但恢复会话失败")
+            self._write_json(preferences.preferences(root))
+        except Exception as exc:
+            self._write_error(400, str(exc))
+
+
 class PiSkillHandler(PiResourcesMutationHandler):
     """POST/DELETE <base_url>/pi-rpc/resources/skill"""
 
@@ -680,6 +728,7 @@ def setup_handlers(web_app, bridge: PiRpcBridge) -> None:
     """Register all pi RPC routes under the configured base_url."""
     base_url = web_app.settings["base_url"]
     routes = [
+        (url_path_join(base_url, "/pi-rpc/preferences"), PiPreferencesHandler),
         (url_path_join(base_url, "/pi-rpc/status"), PiStatusHandler),
         (url_path_join(base_url, "/pi-rpc/state"), PiStateHandler),
         (url_path_join(base_url, "/pi-rpc/models"), PiModelsHandler),

@@ -14,13 +14,17 @@ import {
 } from './api';
 import { ResourcesPanel, ResourcesSection } from './ResourcesPanel';
 
-type ConfigTab = 'model' | ResourcesSection;
+import { AgentSettings } from './AgentSettings';
+
+type ConfigTab = 'model' | 'market' | 'rules' | ResourcesSection;
 
 const TABS: { id: ConfigTab; label: string }[] = [
   { id: 'model', label: '模型凭据' },
   { id: 'skills', label: 'Skills' },
   { id: 'mcp', label: 'MCP' },
-  { id: 'plugins', label: '插件' }
+  { id: 'plugins', label: '插件' },
+  { id: 'market', label: '插件市场' },
+  { id: 'rules', label: '规则与压缩' }
 ];
 
 interface Preset {
@@ -193,7 +197,9 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
           </button>
         ))}
       </div>
-      {tab !== 'model' ? (
+      {tab === 'market' || tab === 'rules' ? (
+        <AgentSettings key={tab} api={api} market={tab === 'market'} onApplied={onApplied} />
+      ) : tab !== 'model' ? (
         <ResourcesPanel api={api} section={tab} onApplied={onApplied} />
       ) : (
       <div className="pi-rpc-config-body">

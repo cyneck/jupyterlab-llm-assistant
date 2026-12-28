@@ -68,6 +68,7 @@ export const ResourcesPanel: React.FC<Props> = ({ api, section, onApplied }) => 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [commands, setCommands] = useState<Awaited<ReturnType<PiRpcApi['commands']>>>([]);
   const [skill, setSkill] = useState(EMPTY_SKILL);
   const [mcp, setMcp] = useState(EMPTY_MCP);
   const [packageSource, setPackageSource] = useState('');
@@ -76,8 +77,9 @@ export const ResourcesPanel: React.FC<Props> = ({ api, section, onApplied }) => 
   const refresh = useCallback(async () => {
     const view = await api.getResources();
     setResources(view);
+    if (section === 'skills') setCommands(await api.commands());
     return view;
-  }, [api]);
+  }, [api, section]);
 
   useEffect(() => {
     void refresh().catch(err => setError(String(err)));
@@ -97,6 +99,7 @@ export const ResourcesPanel: React.FC<Props> = ({ api, section, onApplied }) => 
       setResources(view);
       setNotice(`${message}，已重启 pi 进程生效。`);
       await onApplied();
+      if (kind === 'skill') await refresh();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -222,6 +225,12 @@ export const ResourcesPanel: React.FC<Props> = ({ api, section, onApplied }) => 
 
       {section === 'skills' && (
         <>
+          <h3>可用技能</h3>
+          <p className="pi-rpc-hint">与输入框的 /skill 菜单同步，包含项目、全局和扩展提供的技能。</p>
+          {commands.filter(c => c.name.startsWith('skill:')).map(c =>
+            <details className="pi-skill" key={c.name}><summary>/{c.name}</summary>{c.description}</details>)}
+          {!commands.some(c => c.name.startsWith('skill:')) && <p>当前没有可调用技能</p>}
+          <h3>管理全局技能</h3>
           <div className="pi-rpc-hint pi-rpc-config-dir">
             Skills 位于 {resources?.agentDir || '...'}/skills/&lt;name&gt;/SKILL.md；
             对话中输入 /skill:&lt;name&gt; 可强制调用。
@@ -267,9 +276,9 @@ export const ResourcesPanel: React.FC<Props> = ({ api, section, onApplied }) => 
             </button>
           </div>
           <div className="pi-rpc-config-section">
-            <label className="pi-rpc-field-label">已安装 Skills</label>
+            <label className="pi-rpc-field-label">全局技能文件</label>
             {resources && resources.skills.length === 0 && (
-              <div className="pi-rpc-hint">尚未安装任何 Skill。</div>
+              <div className="pi-rpc-hint">此目录暂无技能文件。</div>
             )}
             <div className="pi-rpc-provider-list">
               {(resources?.skills || []).map(item => (

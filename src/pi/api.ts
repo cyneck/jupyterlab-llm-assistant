@@ -1,3 +1,4 @@
+import { getHeaders } from '../services/api';
 /**
  * API client for the pi RPC Jupyter Server extension.
  *
@@ -202,7 +203,31 @@ export interface PiAssistantEvent {
   [key: string]: unknown;
 }
 
+export interface PiCommand { name: string; description: string; source?: string }
+export interface MarketPackage { name: string; version: string; description: string; author: string }
+export interface Preferences {
+  path: string;
+  rules: string;
+  packages: string[];
+  results?: MarketPackage[];
+}
+
 export class PiRpcApi {
+  async commands(): Promise<PiCommand[]> {
+    const result = await this.command<{ commands: PiCommand[] }>({ type: 'get_commands' });
+    return result.commands || [];
+  }
+
+  async preferences(scope: string, query?: string, change?: Record<string, unknown>): Promise<Preferences> {
+    const params = new URLSearchParams({ scope });
+    if (query !== undefined) params.set('query', query);
+    const res = await fetch(this._endpoint('preferences?' + params.toString()), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify({ scope, ...change })
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
   private _endpoint(path: string): string {
     const base = PageConfig.getBaseUrl().replace(/\/+$/, '');
     return `${base}/pi-rpc/${path}`;
@@ -236,7 +261,7 @@ export class PiRpcApi {
   async deleteSession(sessionFile: string): Promise<void> {
     const res = await fetch(this._endpoint('sessions'), {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ sessionPath: sessionFile })
     });
     if (!res.ok) {
@@ -248,7 +273,7 @@ export class PiRpcApi {
   async command<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
     const res = await fetch(this._endpoint('command'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
@@ -266,7 +291,7 @@ export class PiRpcApi {
   async extensionUiResponse(payload: Record<string, unknown>): Promise<void> {
     const res = await fetch(this._endpoint('extension-ui-response'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
@@ -277,7 +302,7 @@ export class PiRpcApi {
   async prompt(message: string): Promise<void> {
     const res = await fetch(this._endpoint('prompt'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ message })
     });
     if (!res.ok) {
@@ -287,14 +312,14 @@ export class PiRpcApi {
   }
 
   async abort(): Promise<void> {
-    const res = await fetch(this._endpoint('abort'), { method: 'POST' });
+    const res = await fetch(this._endpoint('abort'), { method: 'POST', headers: getHeaders() });
     if (!res.ok) {
       throw new Error(`Abort failed: ${res.status}`);
     }
   }
 
   async reset(): Promise<void> {
-    const res = await fetch(this._endpoint('reset'), { method: 'POST' });
+    const res = await fetch(this._endpoint('reset'), { method: 'POST', headers: getHeaders() });
     if (!res.ok) {
       throw new Error(`Reset failed: ${res.status}`);
     }
@@ -312,7 +337,7 @@ export class PiRpcApi {
   async saveConfig(payload: Record<string, unknown>): Promise<PiConfigView> {
     const res = await fetch(this._endpoint('config'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload)
     });
     const body = await res.json().catch(() => ({}));
@@ -325,7 +350,7 @@ export class PiRpcApi {
   async deleteConfig(providerId: string): Promise<PiConfigView> {
     const res = await fetch(this._endpoint('config'), {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ providerId })
     });
     const body = await res.json().catch(() => ({}));
@@ -338,7 +363,7 @@ export class PiRpcApi {
   async testConfig(payload: Record<string, unknown>): Promise<PiConfigTestResult> {
     const res = await fetch(this._endpoint('config/test'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload)
     });
     const body = await res.json().catch(() => ({}));
@@ -364,7 +389,7 @@ export class PiRpcApi {
   ): Promise<PiResourcesView> {
     const res = await fetch(this._endpoint(`resources/${kind}`), {
       method: remove ? 'DELETE' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload)
     });
     const body = await res.json().catch(() => ({}));
@@ -430,7 +455,7 @@ export class PiRpcApi {
   ): Promise<PiWorktree[]> {
     const res = await fetch(this._endpoint('git/worktrees'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ path, branch, createBranch, activate })
     });
     const body = await res.json().catch(() => ({}));
@@ -443,7 +468,7 @@ export class PiRpcApi {
   async worktreeRemove(path: string): Promise<PiWorktree[]> {
     const res = await fetch(this._endpoint('git/worktrees'), {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ path })
     });
     const body = await res.json().catch(() => ({}));
@@ -456,7 +481,7 @@ export class PiRpcApi {
   async worktreeActivate(path: string): Promise<void> {
     const res = await fetch(this._endpoint('git/activate'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify({ path })
     });
     if (!res.ok) {

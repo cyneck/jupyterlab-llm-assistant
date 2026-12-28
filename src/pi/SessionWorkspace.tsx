@@ -1,11 +1,5 @@
-/**
- * Compact session workspace for the pi RPC sidebar:
- * session list, branching, model selection and context stats.
- */
-
 import React, { useState } from 'react';
 import {
-  PiForkMessage,
   PiModelInfo,
   PiSessionInfo,
   PiSessionStats
@@ -14,7 +8,7 @@ import {
 export interface SessionWorkspaceProps {
   sessions: PiSessionInfo[];
   activeSessionFile: string | null;
-  forkMessages: PiForkMessage[];
+  busy: boolean;
   models: PiModelInfo[];
   currentModel: string;
   thinkingLevel: string;
@@ -25,13 +19,9 @@ export interface SessionWorkspaceProps {
   onRename: (sessionFile: string, currentName: string) => void;
   onDelete: (sessionFile: string) => void;
   onExport: () => void;
-  onFork: (entryId: string) => void;
-  onClone: () => void;
-  onLoadForks: () => void;
   onSelectModel: (model: PiModelInfo) => void;
   onSelectThinking: (level: string) => void;
   onCompact: () => void;
-  variant?: 'compact' | 'sidebar';
 }
 
 function formatTime(timestamp: string): string {
@@ -53,10 +43,42 @@ function formatTime(timestamp: string): string {
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
 export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
-  const sidebar = props.variant === 'sidebar';
-  const [showSessions, setShowSessions] = useState(sidebar);
-  const [showForks, setShowForks] = useState(false);
+  const [query, setQuery] = useState('');
+  const matches = props.sessions.filter(s =>
+    [s.name, s.title].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  );
+  return (
+    <div className="pi-history">
+      <input type="search" placeholder="搜索会话" aria-label="搜索会话"
+        value={query} onChange={e => setQuery(e.target.value)} />
+      <div className="pi-history-head">会话 · {matches.length}
+        <button onClick={props.onRefresh} title="刷新历史">↻</button>
+        <button onClick={props.onNew} disabled={props.busy} title="新建会话">＋</button>
+      </div>
+      {!matches.length && <p>{query ? '没有匹配的会话' : '发送消息后，会话会自动保存在这里。'}</p>}
+      {matches.map(s => {
+        const active = props.activeSessionFile === s.sessionFile;
+        return <div key={s.sessionFile} className="pi-history-row" aria-current={active}>
+          <button className="pi-history-title" disabled={props.busy || active}
+            onClick={() => props.onSwitch(s.sessionFile)} title={s.name || s.title}>
+            <strong>{s.name || s.title || '未命名会话'}</strong>
+            <small>{active && '当前 · '}{formatTime(s.timestamp)} · {s.messageCount} 条</small>
+          </button>
+          <details>
+            <summary title="管理会话">•••</summary>
+            {active && <>
+              <button disabled={props.busy} onClick={() => props.onRename(s.sessionFile, s.name)}>重命名</button>
+              <button onClick={props.onExport}>导出 HTML</button>
+            </>}
+            <button className="pi-rpc-danger" disabled={props.busy} onClick={() => props.onDelete(s.sessionFile)}>删除</button>
+          </details>
+        </div>;
+      })}
+    </div>
+  );
+};
 
+export const SessionControls: React.FC<SessionWorkspaceProps> = props => {
   const percent = props.stats?.contextUsage?.percent;
   const cost = props.stats?.cost;
   const contextText =
@@ -67,118 +89,7 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
     typeof cost === 'number' && cost > 0 ? ` · 成本 $${cost.toFixed(4)}` : '';
 
   return (
-    <div className={`pi-rpc-workspace${sidebar ? ' pi-rpc-workspace-sidebar' : ''}`}>
-      <div className="pi-rpc-workspace-row">
-        <button
-          className="pi-rpc-link"
-          onClick={() => setShowSessions(!showSessions)}
-          title="会话工作区"
-        >
-          {showSessions ? '▾' : '▸'} 会话 ({props.sessions.length})
-        </button>
-        <div className="pi-rpc-inline-actions">
-          <button className="pi-rpc-link" onClick={props.onNew} title="新建独立会话">
-            新建
-          </button>
-          <button className="pi-rpc-link" onClick={props.onRefresh} title="刷新会话与统计">
-            刷新
-          </button>
-        </div>
-      </div>
-
-      {showSessions && (
-        <div className="pi-rpc-session-list">
-          {props.sessions.length === 0 && (
-            <div className="pi-rpc-hint">暂无已保存会话，发送消息后自动创建。</div>
-          )}
-          {props.sessions.map(session => {
-            const active =
-              !!props.activeSessionFile &&
-              props.activeSessionFile === session.sessionFile;
-            return (
-              <div
-                key={session.sessionFile}
-                className={`pi-rpc-session ${active ? 'pi-rpc-session-active' : ''}`}
-              >
-                <div className="pi-rpc-session-main" title={session.title}>
-                  {active ? '● ' : '○ '}
-                  {session.name || session.title}
-                </div>
-                <div className="pi-rpc-session-sub">
-                  {formatTime(session.timestamp)} · {session.messageCount} 条
-                  {session.branchCount > 0 ? ` · ${session.branchCount} 分支` : ''}
-                </div>
-                <div className="pi-rpc-inline-actions">
-                  {!active && (
-                    <button
-                      className="pi-rpc-link"
-                      onClick={() => props.onSwitch(session.sessionFile)}
-                    >
-                      切换
-                    </button>
-                  )}
-                  <button
-                    className="pi-rpc-link"
-                    onClick={() => props.onRename(session.sessionFile, session.name)}
-                  >
-                    重命名
-                  </button>
-                  <button className="pi-rpc-link" onClick={props.onExport} title="导出当前会话 HTML">
-                    导出
-                  </button>
-                  <button
-                    className="pi-rpc-link pi-rpc-danger"
-                    onClick={() => props.onDelete(session.sessionFile)}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="pi-rpc-workspace-row">
-        <button
-          className="pi-rpc-link"
-          onClick={() => {
-            if (!showForks) {
-              props.onLoadForks();
-            }
-            setShowForks(!showForks);
-          }}
-          title="从历史消息创建分支"
-        >
-          {showForks ? '▾' : '▸'} 分支
-        </button>
-        <div className="pi-rpc-inline-actions">
-          <button className="pi-rpc-link" onClick={props.onClone} title="复制当前分支为新会话">
-            复制分支
-          </button>
-          <button className="pi-rpc-link" onClick={props.onCompact} title="压缩上下文">
-            压缩
-          </button>
-        </div>
-      </div>
-
-      {showForks && (
-        <div className="pi-rpc-fork-list">
-          {props.forkMessages.length === 0 && (
-            <div className="pi-rpc-hint">当前会话暂无可分支的用户消息。</div>
-          )}
-          {props.forkMessages.map(item => (
-            <div key={item.entryId} className="pi-rpc-fork-item">
-              <span title={item.text}>{item.text.slice(0, 80)}</span>
-              <button className="pi-rpc-link" onClick={() => props.onFork(item.entryId)}>
-                从此分支
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="pi-rpc-workspace-row">
+    <div className="pi-session-controls">
         <select
           className="pi-rpc-select"
           value={props.currentModel}
@@ -206,15 +117,12 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
         >
           {THINKING_LEVELS.map(level => (
             <option key={level} value={level}>
-              {level}
+              思考 · {{ off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高' }[level]}
             </option>
           ))}
         </select>
-      </div>
-      <div className="pi-rpc-session-sub">
-        {contextText}
-        {costText}
-      </div>
+        <span className="pi-rpc-session-sub">{contextText}{costText}</span>
+        <button disabled={props.busy || !props.activeSessionFile} title="压缩当前会话上下文" onClick={props.onCompact}>压缩</button>
     </div>
   );
 };
