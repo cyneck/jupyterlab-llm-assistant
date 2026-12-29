@@ -53,10 +53,11 @@ artifacts = ["jupyterlab_llm_assistant/labextension"]
 exclude = [".github", "binder"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["jupyterlab_llm_assistant"]
+packages = ["jupyterlab_llm_assistant", "pi_rpc"]
 
 [tool.hatch.build.targets.wheel.shared-data]
 "jupyterlab_llm_assistant/labextension" = "share/jupyter/labextensions/jupyterlab-llm-assistant"
+"etc/jupyter/jupyter_server_config.d/pi_rpc.json" = "etc/jupyter/jupyter_server_config.d/pi_rpc.json"
 "install.json" = "share/jupyter/labextensions/jupyterlab-llm-assistant/install.json"
 "schema/plugin.json" = "share/jupyter/lab/schemas/jupyterlab-llm-assistant/plugin.json"
 "etc/jupyter/jupyter_server_config.d/jupyterlab_llm_assistant.json" = "etc/jupyter/jupyter_server_config.d/jupyterlab_llm_assistant.json"
@@ -80,6 +81,7 @@ ignore = ["W002"]
 
 [project.entry-points."jupyter_server.extension"]
 jupyterlab_llm_assistant = "jupyterlab_llm_assistant.serverextension:load_jupyter_server_extension"
+pi_rpc = "pi_rpc.serverextension:load_jupyter_server_extension"
 
 [project.scripts]
 llm-assistant = "jupyterlab_llm_assistant.cli.entry:main"

@@ -305,7 +305,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@jupyterlab/coreutils@npm:^6.7.0":
+"@jupyterlab/coreutils@npm:^6.5.6, @jupyterlab/coreutils@npm:^6.7.0":
   version: 6.7.0
   resolution: "@jupyterlab/coreutils@npm:6.7.0"
   dependencies:
@@ -341,6 +341,24 @@ __metadata:
     "@lumino/widgets": ^2.11.0
     react: ^18.2.0
   checksum: 0b23b8855307d24aaa0986d16f0e905f819ae75d5d6f4ffd827432843242c9872400349ad416ceac61ca52a988793744936f459f1c321ad33216eccf9d936499
+  languageName: node
+  linkType: hard
+
+"@jupyterlab/launcher@npm:^4.0.0":
+  version: 4.7.0
+  resolution: "@jupyterlab/launcher@npm:4.7.0"
+  dependencies:
+    "@jupyterlab/apputils": ^4.8.0
+    "@jupyterlab/translation": ^4.7.0
+    "@jupyterlab/ui-components": ^4.7.0
+    "@lumino/algorithm": ^2.0.5
+    "@lumino/commands": ^2.3.4
+    "@lumino/coreutils": ^2.2.3
+    "@lumino/disposable": ^2.1.6
+    "@lumino/properties": ^2.0.5
+    "@lumino/widgets": ^2.11.0
+    react: ^18.2.0
+  checksum: 4dc46d9d477a115e66129ea34bfcaa269e572f97ea55f252e75bcec98b98063a71d1e6357b48ff48923a3e9707986e3d9f0c535a02c4d523c0a4eb83bd0c89c0
   languageName: node
   linkType: hard
 
@@ -552,7 +570,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@lumino/coreutils@npm:^1.11.0 || ^2.0.0, @lumino/coreutils@npm:^1.11.0 || ^2.2.3, @lumino/coreutils@npm:^2.2.2, @lumino/coreutils@npm:^2.2.3":
+"@lumino/coreutils@npm:2.2.3":
   version: 2.2.3
   resolution: "@lumino/coreutils@npm:2.2.3"
   dependencies:
@@ -3461,6 +3479,8 @@ __metadata:
     "@jupyterlab/application": ^4.0.0
     "@jupyterlab/apputils": ^4.0.0
     "@jupyterlab/builder": ^4.0.0
+    "@jupyterlab/coreutils": ^6.5.6
+    "@jupyterlab/launcher": ^4.0.0
     "@jupyterlab/settingregistry": ^4.0.0
     "@jupyterlab/ui-components": ^4.0.0
     "@lumino/signaling": ^2.0.0
