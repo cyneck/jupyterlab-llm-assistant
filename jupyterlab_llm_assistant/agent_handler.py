@@ -183,7 +183,11 @@ class AgentHandler(APIHandler):
 
         messages = body.get("messages", [])
         max_iterations = min(body.get("maxIterations", 200), 300)
-        root_dir = body.get("rootDir") or os.getcwd()
+        bridge = self.settings.get("pi_rpc_bridge")
+        guard = bridge.safety if bridge else None
+        if guard and guard.stopped:
+            raise web.HTTPError(403, "Agent execution paused")
+        root_dir = bridge.cwd if guard else body.get("rootDir") or os.getcwd()
 
         logger.info(
             f"[AgentHandler] POST /llm-assistant/agent: messages={len(messages)}, "
@@ -242,7 +246,7 @@ class AgentHandler(APIHandler):
         )
 
         # Get skill tools for agent execution
-        skill_tools = get_skill_tools_for_agent(root_dir=root_dir)
+        skill_tools = [] if guard else get_skill_tools_for_agent(root_dir=root_dir)
 
         # Register skill tools with executor
         if skill_tools:
@@ -277,6 +281,27 @@ class AgentHandler(APIHandler):
             {"role": "system", "content": system_content}
         ] + [{"role": m["role"], "content": m["content"]} for m in messages]
 
+        if guard:
+            import asyncio
+            import uuid
+            task_id = uuid.uuid4().hex
+            epoch = guard.epoch
+
+            async def guarded_tool(name, args):
+                mapping = {"read_file": "read", "list_dir": "list", "write_file": "write",
+                           "edit_file": "edit", "bash": "command", "grep_search": "search"}
+                try:
+                    guard.check(epoch)
+                    params = dict(args, offset=args.get("start_line") or 1, query=args.get("pattern"),
+                                  old=args.get("old_str"), new=args.get("new_str"))
+                    return True, await guard.tool(root_dir, "旧版代理", task_id, mapping.get(name), params)
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    return False, str(exc)
+
+            executor.execute_tool = guarded_tool
+            guard.legacy[task_id] = asyncio.current_task()
+            timer = asyncio.get_running_loop().call_later(guard.policy["minutes"] * 60, guard.trip, task_id)
+
         try:
             await run_agent_loop(
                 send_event=self._send_event,
@@ -293,6 +318,10 @@ class AgentHandler(APIHandler):
             await self._send_event("error", {"message": str(e)})
         finally:
             logger.info("[AgentHandler] SSE stream closed")
+            if guard:
+                timer.cancel()
+                guard.legacy.pop(task_id, None)
+                guard.counts.pop(task_id, None)
             self.write("data: [DONE]\n\n")
             await self.flush()
             self.finish()

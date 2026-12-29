@@ -2,6 +2,8 @@
 
 JupyterLab LLM 助手扩展 — 在 JupyterLab 侧边栏中集成 AI 编程助手，支持 Chat / Agent 两种统一模式。
 
+Pi 工作区使用说明见[团队协作与会话队列](docs/pi-team.md)和[安全策略、审批与恢复](docs/pi-safety.md)。
+
 ## 功能特性
 
 ### 统一面板
@@ -344,7 +346,7 @@ EOF
 | `grep_search` | 正则搜索文件内容 | `pattern`, `path`, `recursive` |
 | `notebook_execute` | 在 Jupyter Kernel 执行 Python 代码 | `code`, `timeout` |
 
-> **安全说明**：`write_file`、`edit_file`、`bash` 操作均限制在 JupyterLab 工作目录内，`bash` / `notebook_execute` 默认超时 30 秒。
+> 启用 Pi 服务后，代理工具受[工作区安全策略](docs/pi-safety.md)约束，任意 Shell 和 Notebook 执行会停用。单独运行旧版服务时，请仅在可信的隔离环境中使用命令执行功能。
 
 ---
 

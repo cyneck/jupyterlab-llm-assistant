@@ -1,5 +1,6 @@
 # --- Dependencies ---
 node_modules/
+.pi-rpc-verify/
 .yarn/
 
 # --- Python build & cache ---
@@ -20,6 +21,9 @@ jupyterlab_llm_assistant/labextension/package.json
 # --- Jupyter ---
 .ipynb_checkpoints/
 *.ipynb
+
+# --- WorkBuddy local workspace memory (not for version control) ---
+.workbuddy/
 
 # --- Misc ---
 .DS_Store
