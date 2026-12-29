@@ -1,14 +1,4 @@
-/**
- * JupyterLab plugin exposing the pi coding agent.
- *
- * Single entry point: Launcher card under "Other" -> full main-area
- * three-pane workspace. The right sidebar has been removed; the PiRpcPanel
- * component remains exported for embedding elsewhere if needed.
- *
- * Independent of the LLM Assistant plugin: only shares the labextension
- * packaging scaffold so it can be split into its own package later.
- */
-
+/** Register the Pi workspace in the Launcher and command palette. */
 import {
   ILayoutRestorer,
   JupyterFrontEnd,

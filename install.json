@@ -1,7 +1,5 @@
 {
-  "packageManager": "jupyterlab-llm-assistant",
+  "packageManager": "python",
   "packageName": "jupyterlab-llm-assistant",
-  "packageVersion": "0.1.2",
-  "extension": true,
-  "packageType": "prebuilt"
+  "uninstallInstructions": "python -m pip uninstall jupyterlab-llm-assistant"
 }

@@ -6,7 +6,8 @@ include yarn.lock
 include tsconfig.json
 recursive-include jupyterlab_llm_assistant *.py
 recursive-include jupyterlab_llm_assistant labextension
-recursive-include schema *.json
+recursive-include pi_rpc *.py *.mjs
+recursive-include etc/jupyter *.json
 recursive-include style *.css
 recursive-include src *.ts *.tsx
 recursive-exclude * __pycache__

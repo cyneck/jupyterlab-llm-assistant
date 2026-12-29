@@ -1,0 +1,163 @@
+.llm-markdown-content {
+  line-height: 1.6;
+}
+
+.llm-markdown-content *:first-child {
+  margin-top: 0;
+}
+
+.llm-markdown-content *:last-child {
+  margin-bottom: 0;
+}
+
+.llm-md-paragraph {
+  margin: 8px 0;
+}
+
+.llm-md-link {
+  color: var(--jp-link-color);
+  text-decoration: none;
+}
+
+.llm-md-link:hover {
+  text-decoration: underline;
+}
+
+.llm-md-code-inline {
+  font-family: var(--jp-code-font-family);
+  font-size: 0.9em;
+  padding: 2px 6px;
+  background-color: var(--jp-layout-color3);
+  border-radius: 4px;
+  color: var(--jp-content-font-color1);
+}
+
+.llm-md-list {
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+.llm-md-list-ordered {
+  list-style-type: decimal;
+}
+
+.llm-md-list-item {
+  margin: 4px 0;
+}
+
+.llm-md-heading {
+  font-weight: 600;
+  margin: 16px 0 8px 0;
+  color: var(--jp-content-font-color0);
+}
+
+.llm-md-heading-1 {
+  font-size: 1.5em;
+  border-bottom: 1px solid var(--jp-border-color1);
+  padding-bottom: 8px;
+}
+
+.llm-md-heading-2 {
+  font-size: 1.3em;
+}
+
+.llm-md-heading-3 {
+  font-size: 1.1em;
+}
+
+.llm-md-heading-4,
+.llm-md-heading-5,
+.llm-md-heading-6 {
+  font-size: 1em;
+}
+
+.llm-md-blockquote {
+  margin: 8px 0;
+  padding: 8px 16px;
+  border-left: 4px solid var(--jp-brand-color1);
+  background-color: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color2);
+}
+
+.llm-md-table-wrapper {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.llm-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.llm-md-th,
+.llm-md-td {
+  padding: 8px 12px;
+  border: 1px solid var(--jp-border-color1);
+  text-align: left;
+}
+
+.llm-md-th {
+  background-color: var(--jp-layout-color2);
+  font-weight: 600;
+}
+
+.llm-code-block {
+  margin: 12px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: var(--jp-cell-editor-background);
+  border: 1px solid var(--jp-border-color1);
+}
+
+.llm-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background-color: var(--jp-layout-color2);
+  border-bottom: 1px solid var(--jp-border-color1);
+}
+
+.llm-code-language {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  color: var(--jp-ui-font-color2);
+}
+
+.llm-code-copy-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.llm-code-copy-btn:hover {
+  background-color: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color0);
+}
+
+.llm-code-copy-btn.copied {
+  color: var(--jp-success-color1);
+}
+
+.llm-code-block pre {
+  margin: 0;
+  padding: 16px;
+  overflow-x: auto;
+  font-family: var(--jp-code-font-family);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.llm-code-block code {
+  font-family: var(--jp-code-font-family);
+}

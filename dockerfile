@@ -106,20 +106,21 @@ RUN wget -q https://gitee.com/eric114/jupyter_server/releases/download/2.18.0.de
     && rm -f jupyter_server-2.18.0.dev0-py3-none-any.whl \
     && rm -rf /root/.cache/pip
 
-# 安装Node.js和构建工具（用于构建前端labextension）
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       nodejs npm \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+# Pi CLI and the Jupyter Server bridge share the same runtime.
+ARG PI_VERSION=1.12.0
+RUN conda install -y -c conda-forge "nodejs>=22.19,<25" && \
+    conda clean --all -f -y && \
+    npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" && \
+    pi --version
 
 # ========== 安装 AI 辅助编程扩展 ==========
 # 复制预构建的 wheel 文件到容器（wheel 已包含 labextension）
-COPY dist/*.whl /tmp/
+ARG WHEEL=jupyterlab_llm_assistant-0.2.1-py3-none-any.whl
+COPY dist/${WHEEL} /tmp/
 
 # 安装 wheel 包（pip install 会自动安装 labextension 到正确位置）
 RUN pip install --no-cache-dir /tmp/*.whl && \
-    jupyter server extension enable jupyterlab_llm_assistant --sys-prefix && \
+    jupyter server extension enable pi_rpc --sys-prefix && \
     rm -rf /tmp/*.whl
 
 # 创建工作目录

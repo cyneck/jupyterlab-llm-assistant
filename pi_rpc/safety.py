@@ -192,7 +192,6 @@ class Safety:
         self.workers = weakref.WeakSet()
         self.timer = None
         self.stopping = False
-        self.legacy = {}
 
     def notify(self):
         self.bridge._broadcast({"type": "safety_changed"})
@@ -261,8 +260,6 @@ class Safety:
                 work.save()
             elif task in work.tasks:
                 work.tasks[task].cancel()
-        if task in self.legacy:
-            self.legacy[task].cancel()
         if task == self.main:
             asyncio.create_task(self.bridge.shutdown())
         self.log("系统", "任务熔断", "已中止，检查后再继续", task=task)
@@ -802,9 +799,7 @@ class Safety:
 
     async def _stop_all(self):
         self.invalidate()
-        tasks = list(self.legacy.values())
-        for task in tasks:
-            task.cancel()
+        tasks = []
         for work in list(self.workers):
             work.paused = True
             work.active = False

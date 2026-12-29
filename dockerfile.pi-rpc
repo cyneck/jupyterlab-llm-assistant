@@ -36,7 +36,6 @@ COPY .yarnrc.yml package.json package-lock.json yarn.lock tsconfig.json pyprojec
 COPY src/ /src/src/
 COPY style/ /src/style/
 COPY scripts/ /src/scripts/
-COPY schema/ /src/schema/
 COPY etc/ /src/etc/
 COPY jupyterlab_llm_assistant/ /src/jupyterlab_llm_assistant/
 COPY pi_rpc/ /src/pi_rpc/
@@ -104,9 +103,7 @@ RUN jupyter server --generate-config \
 # 安装本分支扩展（含 labextension + pi_rpc server extension）
 COPY --from=builder /src/dist/*.whl /tmp/
 RUN pip install --no-cache-dir --no-deps /tmp/*.whl \
-    && pip install --no-cache-dir "openai>=1.0.0" "pydantic>=2.0.0" "pyyaml>=6.0" \
     && jupyter server extension enable pi_rpc --sys-prefix \
-    && jupyter server extension enable jupyterlab_llm_assistant --sys-prefix \
     && rm -f /tmp/*.whl
 
 WORKDIR /opt/ml/code

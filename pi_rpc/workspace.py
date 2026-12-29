@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 IGNORE_DIRS = frozenset({
-    ".git", ".pi", ".ipynb_checkpoints", "__pycache__", ".pytest_cache", "node_modules"
+    ".git", ".pi", ".llm-assistant", ".ipynb_checkpoints", "__pycache__", ".pytest_cache", "node_modules"
 })
 MAX_FILE_BYTES = 256 * 1024
 MAX_DIFF_BYTES = 128 * 1024
@@ -33,6 +33,8 @@ def safe_path(root: Path, rel: str = "") -> Path:
     candidate = (root / rel).resolve() if rel else root
     if candidate != root and root not in candidate.parents:
         raise WorkspaceError("Path outside workspace root")
+    if any(part.casefold() in {".llm-assistant", ".pi"} for part in candidate.relative_to(root).parts):
+        raise WorkspaceError("Assistant configuration is private")
     return candidate
 
 
