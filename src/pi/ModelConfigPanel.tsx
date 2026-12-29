@@ -61,6 +61,7 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
   const [apiType, setApiType] = useState('openai-completions');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [reasoning, setReasoning] = useState<Record<string, boolean>>({});
   const [models, setModels] = useState('');
   const [setDefault, setSetDefault] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -91,6 +92,7 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
     setBaseUrl(found.baseUrl);
     setApiKey('');
     setModels('');
+    setReasoning({});
     setTestResult(null);
     setNotice(null);
     setError(null);
@@ -104,6 +106,7 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
     setApiType(provider.api || 'openai-completions');
     setBaseUrl(provider.baseUrl || '');
     setApiKey('');
+    setReasoning(provider.reasoning || {});
     setModels(provider.models.join(', '));
     setTestResult(null);
     setNotice(null);
@@ -118,6 +121,7 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
       baseUrl: baseUrl.trim(),
       apiKey: apiKey.trim() || undefined,
       models: models.trim(),
+      reasoning,
       setDefault,
       custom: selected ? selected.custom : true
     };
@@ -243,7 +247,7 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
                 <input
                   className="pi-rpc-input"
                   value={providerId}
-                  onChange={e => setProviderId(e.target.value)}
+                  onChange={e => { setProviderId(e.target.value); setReasoning({}); }}
                   placeholder="anthropic / openai / my-endpoint"
                 />
               </label>
@@ -294,6 +298,21 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
                 />
               </label>
             </div>
+            {models.trim() && <div className="pi-rpc-config-section">
+              <span className="pi-rpc-field-label">模型思考能力</span>
+              {Array.from(new Set(models.split(/[,;\s]+/).filter(Boolean))).map(id =>
+                <label className="pi-rpc-config-check" key={id}>
+                  <select className="pi-rpc-select" aria-label={id + ' 思考能力'}
+                    value={Object.prototype.hasOwnProperty.call(reasoning, id) ? String(reasoning[id]) : ''}
+                    onChange={e => setReasoning({...reasoning, [id]: e.target.value === 'true'})}>
+                    {!Object.prototype.hasOwnProperty.call(reasoning, id) && <option value="">自动识别</option>}
+                    <option value="true">支持思考</option>
+                    <option value="false">不支持思考</option>
+                  </select>
+                  {id}
+                </label>)}
+              <span className="pi-rpc-hint">保存时自动检测本机 Ollama（11434）。其他端点请按模型能力设置。实际强度由服务商决定。</span>
+            </div>}
             <label className="pi-rpc-config-check">
               <input
                 type="checkbox"

@@ -73,6 +73,7 @@ export interface PiProviderConfig {
   apiKeyHint: string;
   hasKey: boolean;
   models: string[];
+  reasoning?: Record<string, boolean>;
   authType: string;
 }
 

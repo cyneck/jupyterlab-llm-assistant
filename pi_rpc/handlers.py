@@ -22,6 +22,7 @@ from .work import Work
 from .config import (
     ConfigError,
     delete_provider,
+    detect_ollama,
     get_config,
     resolve_agent_dir,
     save_provider,
@@ -339,7 +340,8 @@ class PiConfigHandler(PiRpcBaseHandler):
             self._write_error(400, "JSON object required")
             return
         try:
-            config = save_provider(resolve_agent_dir(self.bridge), payload)
+            detected = await asyncio.get_running_loop().run_in_executor(None, detect_ollama, payload)
+            config = save_provider(resolve_agent_dir(self.bridge), payload, detected)
         except ConfigError as exc:
             self._write_error(400, str(exc))
             return

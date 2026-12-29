@@ -20,7 +20,7 @@ npm install -g @earendil-works/pi-coding-agent@1.12.0
 jlpm install --immutable
 npm run build:prod
 python -m build
-python -m pip install --upgrade dist/jupyterlab_llm_assistant-0.2.1-py3-none-any.whl
+python -m pip install --upgrade dist/jupyterlab_llm_assistant-0.2.2-py3-none-any.whl
 ```
 
 将 `PI_RPC_CWD` 设为项目绝对路径，确认 `pi --version` 可用，然后重启 JupyterLab。详见[首次使用和模型配置](docs/QUICKSTART.md)。

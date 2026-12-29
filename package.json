@@ -1,6 +1,6 @@
 {
   "name": "jupyterlab-llm-assistant",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Pi Coding Agent workspace for JupyterLab with sessions, teams and tool approvals",
   "keywords": [
     "jupyter",

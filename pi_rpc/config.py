@@ -114,6 +114,11 @@ def _provider_summary(
         "apiKeyHint": _mask_secret(key),
         "hasKey": bool(key),
         "models": models,
+        "reasoning": {
+            item["id"]: item["reasoning"]
+            for item in provider_cfg.get("models") or []
+            if isinstance(item, dict) and item.get("id") and isinstance(item.get("reasoning"), bool)
+        },
         "authType": cred.get("type") if isinstance(cred, dict) else "",
     }
 
@@ -176,7 +181,33 @@ def _validate_models(raw: Any) -> List[Dict[str, Any]]:
     return result
 
 
-def save_provider(agent_dir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
+def detect_ollama(payload):
+    """Probe only the local Ollama endpoint, without forwarding credentials or following redirects."""
+    import http.client
+
+    if str(payload.get("baseUrl", "")).rstrip("/") not in (
+        "http://127.0.0.1:11434/v1", "http://localhost:11434/v1"
+    ):
+        return {}
+    detected = {}
+    for model in _validate_models(payload.get("models"))[:16]:
+        name = model["id"]
+        conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=0.7)
+        try:
+            conn.request("POST", "/api/show", json.dumps({"model": name}), {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status == 200:
+                info = json.loads(response.read(2**20))
+                if isinstance(info, dict) and "thinking" in (info.get("capabilities") or []):
+                    detected[name] = True
+        except (OSError, ValueError, TypeError, http.client.HTTPException):
+            break
+        finally:
+            conn.close()
+    return detected
+
+
+def save_provider(agent_dir: Path, payload: Dict[str, Any], detected=None) -> Dict[str, Any]:
     """Save one provider's key and/or compatible endpoint configuration."""
     provider_id = str(payload.get("providerId", "")).strip()
     if not PROVIDER_ID_RE.match(provider_id):
@@ -224,15 +255,25 @@ def save_provider(agent_dir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
     if api:
         updated["api"] = api
     if models:
-        existing_ids = {
-            (m.get("id") if isinstance(m, dict) else m)
-            for m in (updated.get("models") or [])
-        }
+        choices = payload.get("reasoning", {})
+        if not isinstance(choices, dict) or any(type(v) is not bool for v in choices.values()):
+            raise ConfigError("reasoning must map model IDs to booleans")
         merged = list(updated.get("models") or [])
+        indexes = {(m.get("id") if isinstance(m, dict) else m): i for i, m in enumerate(merged)}
         for entry in models:
-            if entry["id"] not in existing_ids:
+            name = entry["id"]
+            if name not in indexes:
+                indexes[name] = len(merged)
                 merged.append(entry)
-                existing_ids.add(entry["id"])
+            index = indexes[name]
+            old = merged[index]
+            model = dict(old) if isinstance(old, dict) else entry
+            if name in choices:
+                model["reasoning"] = choices[name]
+            elif (detected or {}).get(name):
+                model.setdefault("reasoning", True)
+            if "reasoning" in model:
+                merged[index] = model
         updated["models"] = merged
     if headers:
         updated["headers"] = headers
@@ -240,7 +281,8 @@ def save_provider(agent_dir: Path, payload: Dict[str, Any]) -> Dict[str, Any]:
     # Remove a previously stored plaintext apiKey from models.json when moving
     # to auth.json; auth.json takes precedence in pi's credential resolution.
     if updated:
-        updated.pop("apiKey", None)
+        if str(payload.get("apiKey") or "").strip():
+            updated.pop("apiKey", None)
         providers[provider_id] = updated
         models_data["$schema"] = "https://pi.dev/schemas/models.schema.json"
         models_data["providers"] = providers

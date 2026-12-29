@@ -189,6 +189,9 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const [activeSessionFile, setActiveSessionFile] = useState<string | null>(null);
   const [models, setModels] = useState<PiModelInfo[]>([]);
   const [currentModel, setCurrentModel] = useState('');
+  const [thinkingLevels, setThinkingLevels] = useState<string[]>([]);
+  const refreshId = useRef(0);
+  const lastModel = useRef('');
   const [thinkingLevel, setThinkingLevel] = useState('off');
   const [stats, setStats] = useState<PiSessionStats | null>(null);
   const [dialog, setDialog] = useState<PiExtensionUiRequest | null>(null);
@@ -241,13 +244,16 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
 
   const refreshAll = useCallback(async () => {
     const api = apiRef.current;
+    const request = ++refreshId.current;
     const results = await Promise.allSettled([
       api.status(),
       api.sessions(),
       api.command<{ model?: PiModelInfo; thinkingLevel?: string }>({ type: 'get_state' }),
       api.command<{ models?: PiModelInfo[] }>({ type: 'get_available_models' }),
-      api.command<PiSessionStats>({ type: 'get_session_stats' })
+      api.command<PiSessionStats>({ type: 'get_session_stats' }),
+      api.command<{ levels: string[] }>({ type: 'get_available_thinking_levels' })
     ]);
+    if (request !== refreshId.current) return;
     if (results[0].status === 'fulfilled') {
       setStatus(results[0].value);
     }
@@ -256,8 +262,25 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       setActiveSessionFile(results[1].value.activeSessionFile);
     }
     if (results[2].status === 'fulfilled') {
-      setCurrentModel(results[2].value.model?.id || '');
-      setThinkingLevel(results[2].value.thinkingLevel || 'off');
+      const model = results[2].value.model;
+      const key = model ? model.provider + '/' + model.id : '';
+      const level = results[2].value.thinkingLevel || 'off';
+      const levels = results[5].status === 'fulfilled' ? results[5].value.levels || [] : [];
+      setCurrentModel(key);
+      setThinkingLevels(levels);
+      setThinkingLevel(level);
+      if (key && lastModel.current !== key && levels.length) {
+        lastModel.current = key;
+        let saved: string | null = null;
+        try { saved = localStorage.getItem('pi.thinking.' + key); } catch { /* private browser */ }
+        if (saved && saved !== level && levels.includes(saved)) {
+          try {
+            await api.command({type: 'set_thinking_level', level: saved});
+            if (request !== refreshId.current) return;
+            setThinkingLevel(saved);
+          } catch (err) { setError(String(err)); }
+        }
+      }
     }
     if (results[3].status === 'fulfilled') {
       setModels(results[3].value.models || []);
@@ -647,9 +670,11 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
 
   const onSelectThinking = useCallback(
     (level: string) => {
-      void runCommand({ type: 'set_thinking_level', level });
+      void runCommand({ type: 'set_thinking_level', level }, () => {
+        try { localStorage.setItem('pi.thinking.' + currentModel, level); } catch { /* private browser */ }
+      });
     },
-    [runCommand]
+    [runCommand, currentModel]
   );
 
   const onConfigApplied = useCallback(async () => {
@@ -664,6 +689,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     busy: !!safety?.stopped || busy || compacting || posting || queue.length > 0,
     models,
     currentModel,
+    thinkingLevels,
     thinkingLevel,
     stats,
     onRefresh: () => void refreshAll(),

@@ -12,6 +12,7 @@ from pathlib import Path
 from pi_rpc.config import (
     ConfigError,
     delete_provider,
+    detect_ollama,
     get_config,
     save_provider,
     test_provider as check_provider,
@@ -47,6 +48,37 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.agent_dir = Path(self.tmp.name)
+
+    def test_reasoning_preserves_metadata_and_key(self):
+        path = self.agent_dir / "models.json"
+        provider = {"apiKey": "local-token", "models": [
+            {"id": "a", "contextWindow": 16384, "thinkingLevelMap": {"minimal": None}},
+            {"id": "b", "reasoning": False},
+        ]}
+        path.write_text(json.dumps({"providers": {"ollama": provider}}))
+        data = dict(providerId="ollama", models="a,b,c", reasoning={"c": True})
+        result = save_provider(self.agent_dir, data, {"a": True, "b": True})
+        self.assertEqual(result["providers"][0]["reasoning"], {"a": True, "b": False, "c": True})
+        saved = json.loads(path.read_text())["providers"]["ollama"]
+        self.assertEqual(saved["models"][0], dict(provider["models"][0], reasoning=True))
+        self.assertEqual(saved["apiKey"], "local-token")
+        save_provider(self.agent_dir, dict(data, reasoning={"a": False}))
+        self.assertFalse(get_config(self.agent_dir)["providers"][0]["reasoning"]["a"])
+        with self.assertRaises(ConfigError):
+            save_provider(self.agent_dir, dict(data, reasoning={"a": "false"}))
+
+    def test_local_detection_only(self):
+        from unittest.mock import patch
+        with patch("http.client.HTTPConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"capabilities":["thinking"]}'
+            self.assertEqual(detect_ollama(dict(baseUrl="https://example.org/v1", models="a")), {})
+            connect.assert_not_called()
+            payload = dict(baseUrl="http://localhost:11434/v1", models="a")
+            self.assertEqual(detect_ollama(payload), {"a": True})
+            response.read.side_effect = TimeoutError
+            self.assertEqual(detect_ollama(payload), {})
 
     def tearDown(self):
         self.tmp.cleanup()

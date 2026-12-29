@@ -115,7 +115,7 @@ RUN conda install -y -c conda-forge "nodejs>=22.19,<25" && \
 
 # ========== 安装 AI 辅助编程扩展 ==========
 # 复制预构建的 wheel 文件到容器（wheel 已包含 labextension）
-ARG WHEEL=jupyterlab_llm_assistant-0.2.1-py3-none-any.whl
+ARG WHEEL=jupyterlab_llm_assistant-0.2.2-py3-none-any.whl
 COPY dist/${WHEEL} /tmp/
 
 # 安装 wheel 包（pip install 会自动安装 labextension 到正确位置）

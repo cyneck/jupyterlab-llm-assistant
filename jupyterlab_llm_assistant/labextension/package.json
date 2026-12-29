@@ -1,6 +1,6 @@
 {
   "name": "jupyterlab-llm-assistant",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Pi Coding Agent workspace for JupyterLab with sessions, teams and tool approvals",
   "keywords": [
     "jupyter",
@@ -100,7 +100,7 @@
       "@jupyterlab/ui-components"
     ],
     "_build": {
-      "load": "static/remoteEntry.44dac6b813431a220d4c.js",
+      "load": "static/remoteEntry.c7c7d4ff52d10cec6921.js",
       "extension": "./extension",
       "style": "./style"
     }

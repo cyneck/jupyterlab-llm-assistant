@@ -12,6 +12,7 @@ export interface SessionWorkspaceProps {
   models: PiModelInfo[];
   currentModel: string;
   thinkingLevel: string;
+  thinkingLevels: string[];
   stats: PiSessionStats | null;
   onRefresh: () => void;
   onNew: () => void;
@@ -40,7 +41,7 @@ function formatTime(timestamp: string): string {
   });
 }
 
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+const LEVEL_NAMES: Record<string, string> = { off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
 
 export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
   const [query, setQuery] = useState('');
@@ -94,7 +95,7 @@ export const SessionControls: React.FC<SessionWorkspaceProps> = props => {
           className="pi-rpc-select"
           value={props.currentModel}
           onChange={e => {
-            const model = props.models.find(item => item.id === e.target.value);
+            const model = props.models.find(item => item.provider + '/' + item.id === e.target.value);
             if (model) {
               props.onSelectModel(model);
             }
@@ -103,7 +104,7 @@ export const SessionControls: React.FC<SessionWorkspaceProps> = props => {
         >
           {props.models.length === 0 && <option value="">未配置模型</option>}
           {props.models.map(model => (
-            <option key={`${model.provider || ''}:${model.id}`} value={model.id}>
+            <option key={`${model.provider || ''}:${model.id}`} value={model.provider + '/' + model.id}>
               {model.provider ? `${model.provider} / ` : ''}
               {model.name || model.id}
             </option>
@@ -113,11 +114,14 @@ export const SessionControls: React.FC<SessionWorkspaceProps> = props => {
           className="pi-rpc-select pi-rpc-select-sm"
           value={props.thinkingLevel}
           onChange={e => props.onSelectThinking(e.target.value)}
-          title="思考级别"
+          disabled={props.busy || props.thinkingLevels.length < 2}
+          aria-label="思考级别"
+          title={props.thinkingLevels.length < 2 ? '当前模型不可调节，请检查配置中的模型思考能力' : '请求的思考级别，实际效果取决于模型和服务商'}
         >
-          {THINKING_LEVELS.map(level => (
+          {!props.thinkingLevels.length && <option value={props.thinkingLevel}>思考 · 未知</option>}
+          {props.thinkingLevels.map(level => (
             <option key={level} value={level}>
-              思考 · {{ off: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高' }[level]}
+              思考 · {level === 'off' && props.currentModel.startsWith('ollama/') && props.thinkingLevels.length > 1 ? '模型默认' : LEVEL_NAMES[level] || level}
             </option>
           ))}
         </select>
