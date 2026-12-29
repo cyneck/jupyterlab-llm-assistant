@@ -444,7 +444,7 @@ jupyterlab-llm-assistant/
 ### 环境要求
 
 - Python >= 3.8
-- Node.js >= 18
+- Node.js >= 22.12.0
 - JupyterLab >= 4.0
 
 ### 开发流程
