@@ -1,3 +1,4 @@
+import { getHeaders } from '../services/headers';
 /**
  * API client for the pi RPC Jupyter Server extension.
  *
@@ -6,7 +7,6 @@
  */
 
 import { PageConfig } from '@jupyterlab/coreutils';
-import { getHeaders } from '../services/headers';
 
 export interface PiStatus {
   available: boolean;
@@ -203,7 +203,60 @@ export interface PiAssistantEvent {
   [key: string]: unknown;
 }
 
+export interface PiCommand { name: string; description: string; source?: string }
+export interface MarketPackage { name: string; version: string; description: string; author: string }
+export interface Expert { scope?: string; readOnly?: boolean; role: string; task: string; model?: string; provider?: string }
+export type TeamMode = 'parallel' | 'pipeline' | 'lead' | 'worktree';
+export interface Team {
+  mode?: TeamMode; base?: string;
+  id: string; goal: string; status: string; created: number; model: string; report: string;
+  jobs: (Expert & {status: string; report: string; worktree?: string; branch?: string; changes?: string})[];
+}
+export interface WorkState {
+  queue: {id: string; text: string; count: number}[];
+  paused: boolean; error: string; teams: Team[]; handoff: string;
+  restored?: {text: string; files: import('./Composer').Attachment[]};
+}
+export interface Preferences {
+  retry: {enabled: boolean; maxRetries: number; baseDelayMs: number; maxAgentDelayMs: number};
+  path: string;
+  rules: string;
+  packages: string[];
+  results?: MarketPackage[];
+}
+
 export class PiRpcApi {
+  async safety(change?: Record<string, unknown>): Promise<import('./SafetyPanel').SafetyState> {
+    const res = await fetch(this._endpoint('safety'), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify(change)
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
+  async work(change?: Record<string, unknown>): Promise<WorkState> {
+    const res = await fetch(this._endpoint('work'), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify(change)
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
+  async commands(): Promise<PiCommand[]> {
+    const result = await this.command<{ commands: PiCommand[] }>({ type: 'get_commands' });
+    return result.commands || [];
+  }
+
+  async preferences(scope: string, query?: string, change?: Record<string, unknown>): Promise<Preferences> {
+    const params = new URLSearchParams({ scope });
+    if (query !== undefined) params.set('query', query);
+    const res = await fetch(this._endpoint('preferences?' + params.toString()), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify({ scope, ...change })
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
   private _endpoint(path: string): string {
     const base = PageConfig.getBaseUrl().replace(/\/+$/, '');
     return `${base}/pi-rpc/${path}`;
@@ -288,20 +341,14 @@ export class PiRpcApi {
   }
 
   async abort(): Promise<void> {
-    const res = await fetch(this._endpoint('abort'), {
-      method: 'POST',
-      headers: getHeaders()
-    });
+    const res = await fetch(this._endpoint('abort'), { method: 'POST', headers: getHeaders() });
     if (!res.ok) {
       throw new Error(`Abort failed: ${res.status}`);
     }
   }
 
   async reset(): Promise<void> {
-    const res = await fetch(this._endpoint('reset'), {
-      method: 'POST',
-      headers: getHeaders()
-    });
+    const res = await fetch(this._endpoint('reset'), { method: 'POST', headers: getHeaders() });
     if (!res.ok) {
       throw new Error(`Reset failed: ${res.status}`);
     }

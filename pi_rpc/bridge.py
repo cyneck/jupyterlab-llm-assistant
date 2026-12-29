@@ -121,11 +121,27 @@ class PiRpcBridge:
         self._lock = asyncio.Lock()
         self._subscribers: Set[asyncio.Queue] = set()
         self._pending: Dict[str, asyncio.Future] = {}
+        self.work = None
+        self.channel = None
+        self._safety = None
         self._counter = 0
         self._tasks: list = []
         self._last_error: Optional[str] = None
 
     # -- status ------------------------------------------------------------
+
+    @property
+    def safety(self):
+        if self._safety is None:
+            from .safety import Safety
+            self._safety = Safety(self)
+        return self._safety
+
+    def close_channel(self):
+        if self.channel:
+            self.safety.main_finished()
+            self.channel.close()
+            self.channel = None
 
     def status(self) -> Dict[str, Any]:
         """Return non-sensitive runtime status."""
@@ -143,6 +159,7 @@ class PiRpcBridge:
     async def ensure_started(self) -> None:
         """Start the pi RPC child process if it is not already running."""
         async with self._lock:
+            self.safety.check()
             if self._proc is not None and self._proc.returncode is None:
                 return
 
@@ -159,16 +176,31 @@ class PiRpcBridge:
 
             logger.info("Starting pi RPC process: %s (cwd=%s)", self.command, self.cwd)
             try:
+                command = list(self.command)
+                if tuple(command) == DEFAULT_COMMAND:
+                    from .work import HANDOFF
+                    agent = self.agent_dir or os.path.expanduser("~/.pi/agent")
+                    # Explicit CLI append suppresses Pi's file discovery, so preserve user rules.
+                    if not any(os.path.exists(os.path.join(base, "APPEND_SYSTEM.md"))
+                               for base in (agent, os.path.join(self.cwd, ".pi"))):
+                        command.extend(["--append-system-prompt", HANDOFF])
+                from .tool_channel import Channel
+                self.close_channel()
+                self.channel = Channel(self.safety, self.cwd)
+                command.extend(await self.channel.start(env))
+                self.safety.check()
                 options = dict(
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
                     cwd=self.cwd,
                     env=env,
                 )
-                command = [executable, *self.command[1:]]
+                command[0] = executable
                 try:
-                    self._proc = await asyncio.create_subprocess_exec(*command, **options)
+                    self._proc = await asyncio.create_subprocess_exec(
+                        *command, limit=64 * 1024 * 1024, **options
+                    )
                 except NotImplementedError:
                     # Windows Jupyter servers can run a SelectorEventLoop,
                     # which has no asyncio subprocess transport.
@@ -177,6 +209,7 @@ class PiRpcBridge:
                     )
             except Exception as exc:
                 self._last_error = str(exc)
+                self.close_channel()
                 logger.exception("Failed to start pi RPC process")
                 raise
 
@@ -189,12 +222,15 @@ class PiRpcBridge:
     async def shutdown(self) -> None:
         """Close stdin for orderly shutdown, then terminate if needed."""
         async with self._lock:
+            self.close_channel()
             proc = self._proc
             self._proc = None
             if proc is None:
                 return
 
             logger.info("Shutting down pi RPC process (pid=%s)", proc.pid)
+            if self.safety.stopped and proc.returncode is None:
+                proc.kill()
             if proc.stdin is not None and not _stdin_closed(proc):
                 proc.stdin.close()
             try:
@@ -209,6 +245,9 @@ class PiRpcBridge:
             for task in self._tasks:
                 task.cancel()
             self._tasks = []
+            if self.work:
+                self.work.event({"type": "pi_rpc_process_exit"})
+            self._broadcast({"type": "pi_rpc_process_exit"})
             self._fail_pending("Pi RPC process shut down")
 
     # -- event fan-out -----------------------------------------------------
@@ -265,6 +304,12 @@ class PiRpcBridge:
                     if future is not None and not future.done():
                         future.set_result(record)
 
+                if record.get("type") == "agent_start":
+                    self.safety.main_started()
+                elif record.get("type") == "agent_settled":
+                    self.safety.main_finished()
+                if self.work is not None:
+                    self.work.event(record)
                 self._broadcast(record)
         except asyncio.CancelledError:
             raise
@@ -278,7 +323,10 @@ class PiRpcBridge:
                     proc.stdin.close()
             self._fail_pending("Pi RPC process exited")
             if self._proc is proc:
+                self.close_channel()
                 self._proc = None
+                if self.work is not None:
+                    self.work.event({"type": "pi_rpc_process_exit"})
                 self._broadcast(
                     {
                         "type": "pi_rpc_process_exit",

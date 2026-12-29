@@ -17,6 +17,8 @@ from tornado import web
 from tornado.iostream import StreamClosedError
 
 from .bridge import PiRpcBridge
+from . import preferences
+from .work import Work
 from .config import (
     ConfigError,
     delete_provider,
@@ -58,7 +60,6 @@ ALLOWED_COMMANDS = frozenset({
     "set_thinking_level", "cycle_thinking_level", "get_available_thinking_levels",
     "set_steering_mode", "set_follow_up_mode",
     "compact", "set_auto_compaction", "set_auto_retry", "abort_retry",
-    "bash", "abort_bash",
     "get_session_stats", "export_html", "switch_session",
     "fork", "clone", "get_fork_messages", "get_entries", "get_tree",
     "set_session_name",
@@ -280,6 +281,8 @@ class PiCommandHandler(PiRpcBaseHandler):
         if not isinstance(command, dict) or command.get("type") not in ALLOWED_COMMANDS:
             self._write_error(400, "Unsupported pi RPC command")
             return
+        if command["type"] == "export_html":
+            command = {"type": "export_html"}
         command.pop("id", None)
         try:
             response = await self.bridge.send_command(
@@ -429,6 +432,109 @@ class PiResourcesMutationHandler(PiRpcBaseHandler):
             self._write_error(400, "JSON object required")
             return None
         return data
+
+
+class PiSafetyHandler(PiResourcesMutationHandler):
+    @web.authenticated
+    async def get(self):
+        self.set_header("Cache-Control", "no-store")
+        self._write_json(self.bridge.safety.view())
+
+    @web.authenticated
+    async def post(self):
+        data = self._body()
+        if data is None:
+            return
+        guard = self.bridge.safety
+        try:
+            action = data.get("action")
+            if action == "stop":
+                await guard.stop()
+            elif action == "resume":
+                guard.resume()
+            elif action == "save":
+                guard.configure(data["policy"])
+            elif action == "decide":
+                guard.decide(data["id"], data["allow"])
+                await asyncio.sleep(0)
+            elif action == "restore":
+                await guard.restore(data["id"], data["kind"], data.get("name"))
+            else:
+                raise ValueError("未知安全操作")
+            self._write_json(guard.view())
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+            self._write_error(400, str(exc))
+
+
+class PiWorkHandler(PiResourcesMutationHandler):
+    def manager(self):
+        work = self.bridge.work
+        if work is None or work.cwd != self.bridge.cwd:
+            self.bridge.work = Work(self.bridge)
+        return self.bridge.work
+
+    @web.authenticated
+    async def get(self):
+        self._write_json(self.manager().snapshot())
+
+    @web.authenticated
+    async def post(self):
+        data = self._body()
+        if data is None:
+            return
+        try:
+            self._write_json(await self.manager().change(data))
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+            self._write_error(400, str(exc))
+
+
+class PiPreferencesHandler(PiResourcesMutationHandler):
+    @web.authenticated
+    async def get(self):
+        try:
+            scope = self.get_argument("scope", "global")
+            root = preferences.directory(self.bridge, scope)
+            data = preferences.preferences(root)
+            query = self.get_argument("query", None)
+            if query is not None:
+                data["results"] = await preferences.search(query)
+            self._write_json(data)
+        except Exception as exc:
+            self._write_error(400, str(exc))
+
+    @web.authenticated
+    async def post(self):
+        payload = self._body()
+        if payload is None:
+            return
+        try:
+            scope = payload.get("scope")
+            root = preferences.directory(self.bridge, scope)
+            action = payload.get("action")
+            state = await self.bridge.send_command({"type": "get_state"}, wait_response=True, timeout=15)
+            state = state["data"]
+            if state.get("isStreaming") or state.get("isCompacting"):
+                raise ConfigError("请等待当前任务结束")
+            if action == "retry":
+                preferences.save_retry(root, payload.get("retry"))
+            elif action == "rules":
+                preferences.save_rules(root, payload)
+            elif action == "compaction":
+                preferences.save_compaction(root, state, payload.get("enabled"))
+            elif action in ("install", "remove"):
+                await preferences.change_package(self.bridge, scope, action, payload.get("source"))
+            else:
+                raise ConfigError("未知配置操作")
+            await self.bridge.shutdown()
+            if state.get("sessionFile"):
+                result = await self.bridge.send_command(
+                    {"type": "switch_session", "sessionPath": state["sessionFile"]},
+                    wait_response=True, timeout=60)
+                if not result.get("success"):
+                    raise ConfigError("配置已保存，但恢复会话失败")
+            self._write_json(preferences.preferences(root))
+        except Exception as exc:
+            self._write_error(400, str(exc))
 
 
 class PiSkillHandler(PiResourcesMutationHandler):
@@ -681,6 +787,9 @@ def setup_handlers(web_app, bridge: PiRpcBridge) -> None:
     """Register all pi RPC routes under the configured base_url."""
     base_url = web_app.settings["base_url"]
     routes = [
+        (url_path_join(base_url, "/pi-rpc/safety"), PiSafetyHandler),
+        (url_path_join(base_url, "/pi-rpc/work"), PiWorkHandler),
+        (url_path_join(base_url, "/pi-rpc/preferences"), PiPreferencesHandler),
         (url_path_join(base_url, "/pi-rpc/status"), PiStatusHandler),
         (url_path_join(base_url, "/pi-rpc/state"), PiStateHandler),
         (url_path_join(base_url, "/pi-rpc/models"), PiModelsHandler),
