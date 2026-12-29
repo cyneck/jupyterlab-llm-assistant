@@ -1,6 +1,6 @@
 {
   "name": "jupyterlab-llm-assistant",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "A JupyterLab extension for LLM-powered coding assistant with chat interface",
   "keywords": [
     "jupyter",
@@ -53,6 +53,8 @@
   "dependencies": {
     "@jupyterlab/application": "^4.0.0",
     "@jupyterlab/apputils": "^4.0.0",
+    "@jupyterlab/coreutils": "^6.5.6",
+    "@jupyterlab/launcher": "^4.0.0",
     "@jupyterlab/settingregistry": "^4.0.0",
     "@jupyterlab/ui-components": "^4.0.0",
     "@lumino/signaling": "^2.0.0",
@@ -81,6 +83,9 @@
     "style-loader": "^3.3.0",
     "typescript": "~5.2.0"
   },
+  "resolutions": {
+    "@lumino/coreutils": "2.2.3"
+  },
   "sideEffects": [
     "style/*.css",
     "style/index.js"
@@ -90,11 +95,13 @@
     "outputDir": "jupyterlab_llm_assistant/labextension",
     "sharedPackages": [
       "@jupyterlab/apputils",
+      "@jupyterlab/coreutils",
+      "@jupyterlab/launcher",
       "@jupyterlab/settingregistry",
       "@jupyterlab/ui-components"
     ],
     "_build": {
-      "load": "static/remoteEntry.00e5066e99d89fcb5b60.js",
+      "load": "static/remoteEntry.4a13464bed03ab7b46c4.js",
       "extension": "./extension",
       "style": "./style"
     }

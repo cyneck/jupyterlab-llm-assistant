@@ -18,6 +18,7 @@ import {
 } from './api';
 import { Approvals, SafetyPanel, SafetyState } from './SafetyPanel';
 import { SessionTree, TeamPanel } from './WorkPanel';
+import { RightPane } from './RightPane';
 import { FileGitPanel } from './FileGitPanel';
 import { ModelConfigPanel } from './ModelConfigPanel';
 import { Attachment, Composer, promptWithFiles } from './Composer';
@@ -804,16 +805,16 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
             {notice}
             {composer}
           </main>
-          {pane === 'safety' && <aside className="pi-app-right pi-team-pane">
-            {error && <div role="alert" className="pi-rpc-error">{error}</div>}
-            {safety ? <SafetyPanel state={safety} act={protect}/> : <button onClick={refreshSafety}>重新加载策略</button>}
-          </aside>}
-          <aside hidden={pane !== 'team'} className="pi-app-right pi-team-pane">
-            {error && <div role="alert" className="pi-rpc-error">{error}</div>}
-            <TeamPanel models={models} work={work} act={act} draft={draft}/>
-          </aside>
-          <aside hidden={pane !== 'files' && pane !== 'config'} className="pi-app-right">
-            <div className="pi-app-tab-content">
+          <RightPane hidden={!pane || pane === 'sessions'}>
+            {(pane === 'team' || pane === 'safety') && error &&
+              <div role="alert" className="pi-rpc-error">{error}</div>}
+            {pane === 'safety' && (safety
+              ? <SafetyPanel state={safety} act={protect} models={models}/>
+              : <button onClick={refreshSafety}>重新加载策略</button>)}
+            <div hidden={pane !== 'team'} className="pi-app-tab-content">
+              <TeamPanel models={models} work={work} act={act} draft={draft}/>
+            </div>
+            <div hidden={pane !== 'files' && pane !== 'config'} className="pi-app-tab-content">
               {rightTab === 'files' ? (
                 <FileGitPanel
                   api={apiRef.current}
@@ -832,7 +833,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
                 />
               )}
             </div>
-          </aside>
+          </RightPane>
         </div>
         {dialogNode}
       </div>
@@ -906,7 +907,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       </div>
       <SessionWorkspace {...sessionProps} />
       {error && <div className="pi-rpc-error">{error}</div>}
-      {pane==='safety' && safety ? <SafetyPanel state={safety} act={protect}/> : stream}
+      {pane==='safety' && safety ? <SafetyPanel state={safety} act={protect} models={models}/> : stream}
       {notice}
       {composer}
       {dialogNode}

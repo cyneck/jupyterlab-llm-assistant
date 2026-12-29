@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
+from pi_rpc import reviewer
 from pi_rpc.work import Work
 from pi_rpc.preferences import save_retry
 from pi_rpc.config import ConfigError
@@ -24,7 +25,7 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
             if payload["type"] == "get_state":
                 return dict(success=True, data=self.state)
             if payload["type"] == "get_available_models":
-                return dict(success=True, data={"models":[self.state["model"]]})
+                return dict(success=True, data={"models":[self.state["model"], dict(provider="local", id="expert")]})
             self.sent.append(payload)
             return dict(success=True, data={"disposition": "started"})
 
@@ -149,6 +150,17 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
                                         experts=[dict(role="test", task="test", model="other", provider="fake")]))
 
     async def test_worktree_patch_isolated(self):
+        await self.check_worktree_patch()
+
+    async def test_worktree_review_follows_original_team_lead(self):
+        with patch.object(reviewer, "review", AsyncMock(return_value=("allow", "ok"))) as audit:
+            await self.check_worktree_patch(follow=True)
+            self.assertEqual(audit.await_count, 2)
+            for call in audit.await_args_list:
+                settings = call.args[1]
+                self.assertEqual((settings["provider"], settings["model"]), ("mock", "test"))
+
+    async def check_worktree_patch(self, follow=False):
         from pi_rpc.experts import git
         repo = self.path / "repo"
         repo.mkdir()
@@ -164,10 +176,16 @@ class WorkTests(unittest.IsolatedAsyncioTestCase):
                 return "summary"
             return "```diff\n--- a/sample\n+++ b/sample\n@@ -1 +1 @@\n-old\n+new\n```"
         self.work.worker = worker
+        members = [dict(role="dev", task=task) for task in ("one", "two")]
+        if follow:
+            self.work.guard.configure({"reviewer": dict(reviewer.DEFAULT_REVIEWER, enabled=True)})
+            members[0].update(provider="local", model="expert")
         await self.work.change(dict(action="team", mode="worktree", goal="test",
-                                    parts="one\ntwo", confirmWorktree=True))
+                                    experts=members, confirmWorktree=True))
         team = self.work.teams[0]
-        await self.work.tasks[team["id"]]
+        self.state["model"] = dict(provider="other", id="switched")
+        await asyncio.wait_for(self.work.tasks[team["id"]], 15)
+        self.assertNotIn(team["id"], self.work.guard.task_models)
         self.assertEqual(team["status"], "done", team)
         self.assertEqual(len({j["branch"] for j in team["jobs"]}), 2)
         for job in team["jobs"]:

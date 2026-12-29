@@ -2,7 +2,15 @@
 
 JupyterLab LLM 助手扩展 — 在 JupyterLab 侧边栏中集成 AI 编程助手，支持 Chat / Agent 两种统一模式。
 
-Pi 工作区使用说明见[团队协作与会话队列](docs/pi-team.md)和[安全策略、审批与恢复](docs/pi-safety.md)。
+## 0.2.0 升级说明
+
+从 JupyterLab Launcher 打开 **Pi Coding Agent**，可以管理会话树、追加或插入消息、组织专家团队，并配置只读目录和独立审批代理。自动审批默认关闭，启用后默认跟随主任务模型。
+
+- Pi 工作区需要在 Jupyter Server 所在环境安装 Pi CLI。项目使用 Node.js 22.19 或更高版本和 `npm install -g @earendil-works/pi-coding-agent@1.12.0`。确保 Jupyter Server 能找到 `pi`，然后重启服务。
+- 建议在启动服务前将 `PI_RPC_CWD` 设为项目的绝对路径。默认会为符合条件的非 Git 工作区初始化本地仓库，不会自动暂存或提交。启用 Pi 服务时，旧版 Agent 的任意命令和 Notebook 执行也会停用。
+- 本版不包含 0.1.6 的 `llm-assistant` 终端命令。依赖该命令的用户可在单独的 Python 环境中保留 0.1.6。
+
+详见[团队协作与会话队列](https://github.com/cyneck/jupyterlab-llm-assistant/blob/feature/pi-rpc-integration/docs/pi-team.md)和[安全策略、审批与恢复](https://github.com/cyneck/jupyterlab-llm-assistant/blob/feature/pi-rpc-integration/docs/pi-safety.md)。
 
 ## 功能特性
 

@@ -68,7 +68,7 @@ async def git(cwd, *args, patch=None):
     return out.decode(errors="replace").strip()
 
 
-async def prepare(cwd, team, job, index):
+async def prepare(cwd, team, job, index, guard):
     branch = f"pi-team/{team['id'][:12]}-{index + 1}"
     path = Path(cwd).resolve().parent / branch.replace("/", "-")
     if job.get("worktree"):
@@ -77,6 +77,7 @@ async def prepare(cwd, team, job, index):
         if await git(path, "status", "--porcelain"):
             raise ValueError("工作树已有改动，请先人工检查")
     else:
+        guard.check_worktree(cwd, path)
         await git(cwd, "worktree", "add", "-b", branch, str(path), team["base"])
         job.update(worktree=str(path), branch=branch)
     return str(path)
