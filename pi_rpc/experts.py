@@ -1,7 +1,10 @@
 """Expert roster validation, scheduling and isolated patch delivery."""
 import asyncio
 import re
+import tempfile
 from pathlib import Path
+
+from .safety import MAX_BYTES, Denied, digest, validate_path
 
 MODES = ("parallel", "pipeline", "lead", "worktree")
 
@@ -27,6 +30,10 @@ def roster(data):
         if not all(isinstance(s, str) and s.strip() for s in (role, task)) or len(role) > 64:
             raise ValueError("请填写每名专家的角色和职责")
         job = dict(role=role.strip(), task=task.strip(), status="waiting", report="")
+        if mode == "worktree":
+            scope = member.get("scope", "")
+            job.update(scope=validate_path(scope) if scope != "" else "",
+                       readOnly=member.get("readOnly", False) is not False)
         if member.get("model"):
             job.update(model=member["model"], provider=member.get("provider"))
         jobs.append(job)
@@ -75,11 +82,36 @@ async def prepare(cwd, team, job, index):
     return str(path)
 
 
-async def apply_report(path, report):
+async def apply_report(path, report, guard, actor, task, scope=""):
     blocks = re.findall(r"^```(?:diff|patch)[ \t]*\n(.*?)^```[ \t]*$", report, re.M | re.S)
     if len(blocks) != 1:
         raise ValueError("未生成单一 diff 补丁，请检查报告后重试")
     patch = blocks[0].encode()
-    await git(path, "apply", "--recount", "--check", "-", patch=patch)
-    await git(path, "apply", "--recount", "-", patch=patch)
+    guard.budget(task)
+    if re.search(rb"^(rename |copy |old mode |new mode |GIT binary|(?:new|deleted) file mode (?!100644))", patch, re.M):
+        raise Denied("仅接受普通文本补丁")
+    with tempfile.TemporaryDirectory() as tmp:
+        stats = await git(tmp, "apply", "--no-index", "--numstat", "-z", "--recount", "-", patch=patch)
+        names = [validate_path(row.split("\t", 2)[-1]) for row in stats.split("\0") if row]
+        if not names or len(names) > guard.policy["maxFiles"] or len(set(names)) != len(names):
+            raise Denied("补丁路径重复或文件数不合法")
+        expected = {}
+        size = 0
+        for name in names:
+            if scope and name != scope and not name.startswith(scope + "/"):
+                raise Denied("超出专家写入范围")
+            data = guard.read(path, name)
+            expected[name] = digest(data)
+            if data is not None:
+                size += len(data)
+                if size > MAX_BYTES:
+                    raise Denied("补丁涉及文件超过 5 MB")
+                target = Path(tmp) / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+        await git(tmp, "apply", "--no-index", "--recount", "-", patch=patch)
+        changes = {name: guard.read(tmp, name) for name in names}
+        if all(digest(value) == expected[n] for n, value in changes.items()):
+            raise Denied("补丁没有有效改动")
+        await guard.change(path, actor, task, "patch", changes, expected, scope)
     return await git(path, "status", "--porcelain")

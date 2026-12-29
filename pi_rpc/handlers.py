@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
+from tornado.iostream import StreamClosedError
 
 from .bridge import PiRpcBridge
 from . import preferences
@@ -59,7 +60,6 @@ ALLOWED_COMMANDS = frozenset({
     "set_thinking_level", "cycle_thinking_level", "get_available_thinking_levels",
     "set_steering_mode", "set_follow_up_mode",
     "compact", "set_auto_compaction", "set_auto_retry", "abort_retry",
-    "bash", "abort_bash",
     "get_session_stats", "export_html", "switch_session",
     "fork", "clone", "get_fork_messages", "get_entries", "get_tree",
     "set_session_name",
@@ -152,7 +152,7 @@ class PiEventsHandler(PiRpcBaseHandler):
 
                 self.write("data: " + json.dumps(record, ensure_ascii=False) + "\n\n")
                 await self.flush()
-        except (asyncio.CancelledError, ConnectionResetError):
+        except (asyncio.CancelledError, ConnectionResetError, StreamClosedError):
             pass
         finally:
             self.bridge.unsubscribe(queue)
@@ -281,6 +281,8 @@ class PiCommandHandler(PiRpcBaseHandler):
         if not isinstance(command, dict) or command.get("type") not in ALLOWED_COMMANDS:
             self._write_error(400, "Unsupported pi RPC command")
             return
+        if command["type"] == "export_html":
+            command = {"type": "export_html"}
         command.pop("id", None)
         try:
             response = await self.bridge.send_command(
@@ -430,6 +432,38 @@ class PiResourcesMutationHandler(PiRpcBaseHandler):
             self._write_error(400, "JSON object required")
             return None
         return data
+
+
+class PiSafetyHandler(PiResourcesMutationHandler):
+    @web.authenticated
+    async def get(self):
+        self.set_header("Cache-Control", "no-store")
+        self._write_json(self.bridge.safety.view())
+
+    @web.authenticated
+    async def post(self):
+        data = self._body()
+        if data is None:
+            return
+        guard = self.bridge.safety
+        try:
+            action = data.get("action")
+            if action == "stop":
+                await guard.stop()
+            elif action == "resume":
+                guard.resume()
+            elif action == "save":
+                guard.configure(data["policy"])
+            elif action == "decide":
+                guard.decide(data["id"], data["allow"])
+                await asyncio.sleep(0)
+            elif action == "restore":
+                await guard.restore(data["id"], data["kind"], data.get("name"))
+            else:
+                raise ValueError("未知安全操作")
+            self._write_json(guard.view())
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
+            self._write_error(400, str(exc))
 
 
 class PiWorkHandler(PiResourcesMutationHandler):
@@ -753,6 +787,7 @@ def setup_handlers(web_app, bridge: PiRpcBridge) -> None:
     """Register all pi RPC routes under the configured base_url."""
     base_url = web_app.settings["base_url"]
     routes = [
+        (url_path_join(base_url, "/pi-rpc/safety"), PiSafetyHandler),
         (url_path_join(base_url, "/pi-rpc/work"), PiWorkHandler),
         (url_path_join(base_url, "/pi-rpc/preferences"), PiPreferencesHandler),
         (url_path_join(base_url, "/pi-rpc/status"), PiStatusHandler),

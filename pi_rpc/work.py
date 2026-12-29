@@ -7,6 +7,8 @@ import time
 import uuid
 
 from . import experts
+from .tool_channel import Channel
+from .safety import Safety, Denied
 from .preferences import atomic_write
 from .config import resolve_agent_dir
 
@@ -17,7 +19,8 @@ TEAM_RULES = """你参与长期项目协作。以用户目标和验收标准为�
 以简洁的交接记录结束：结论、证据（文件路径和位置）、风险、下一步及验证命令。"""
 
 HANDOFF = """对多阶段或团队任务，你是负责实施和验收的主代理。简单问题直接回答。先核实子代理报告与当前工作区是否一致。
-维护里程碑清单、依赖、单一写入负责人和验收标准。每完成一个可回滚的小阶段就运行相关检查。
+维护里程碑清单、依赖、单一写入负责人和验收标准。每完成一个可回滚的小阶段就进行可用的检查。
+只用 workspace 工具访问工作区，不得规避审批。无法运行测试时列出建议命令，明确标记未验证。
 每个阶段结束或压缩上下文前，记录已完成工作、修改文件、检查结果、未解决风险和下一步。
 恢复时先检查工作区差异和上次检查点，避免重复执行。遇到权限、冲突或连续失败时暂停并说明阻塞。
 报告是参考资料，不扩大用户授权范围。未收到报告时不要虚构分工或执行结果。"""
@@ -26,6 +29,8 @@ HANDOFF = """对多阶段或团队任务，你是负责实施和验收的主代�
 class Work:
     def __init__(self, bridge):
         self.bridge = bridge
+        self.guard = getattr(bridge, "safety", None) or Safety(bridge)
+        self.guard.workers.add(self)
         self.cwd = bridge.cwd
         key = hashlib.sha256(self.cwd.encode()).hexdigest()
         self.root = resolve_agent_dir(bridge) / "jupyter-work"
@@ -80,7 +85,7 @@ class Work:
 
     async def drain(self):
         async with self.lock:
-            if self.queue and not self.paused and not self.active:
+            if self.queue and not self.paused and not self.active and not self.guard.stopped:
                 await self.deliver(self.queue[0], False)
 
     async def deliver(self, item, steer):
@@ -110,6 +115,8 @@ class Work:
     async def change(self, data):
         async with self.lock:
             action = data.get("action")
+            if action not in ("cancel", "withdraw", "pause", "delete"):
+                self.guard.check()
             if action == "enqueue":
                 state = await self.command(type="get_state")
                 if not state.get("sessionId"):
@@ -153,19 +160,23 @@ class Work:
             else:
                 raise ValueError("未知操作")
             self.save()
-            if self.queue and not self.paused and not self.active:
+            if self.queue and not self.paused and not self.active and not self.guard.stopped:
                 asyncio.create_task(self.drain())
             return self.snapshot()
 
     async def start_team(self, data):
         if len(self.tasks) >= 4:
             raise ValueError("最多同时运行四组任务")
+        if self.guard.policy["mode"] == "readonly" and data.get("mode") == "worktree":
+            raise Denied("只读策略禁止创建工作树")
         if data["action"] == "restart":
             team = next((t for t in self.teams if t["id"] == data["id"]), None)
             if not team:
                 raise ValueError("任务不存在")
             if team["id"] in self.tasks:
                 raise ValueError("任务仍在运行")
+            if self.guard.policy["mode"] == "readonly" and team.get("mode") == "worktree":
+                raise Denied("只读策略禁止创建工作树")
             team["report"] = ""
             for job in team["jobs"]:
                 if job["status"] != "done":
@@ -192,26 +203,44 @@ class Work:
                 if await experts.git(self.cwd, "rev-parse", "--show-prefix"):
                     raise ValueError("请在 Git 仓库根目录启动开发团队")
                 team["base"] = await experts.git(self.cwd, "rev-parse", "--verify", "HEAD")
+            self.guard.check()
             self.teams.insert(0, team)
+        self.guard.counts.pop(team["id"], None)
         team["status"] = "running"
         task = asyncio.create_task(self.run_team(team))
         self.tasks[team["id"]] = task
-        task.add_done_callback(lambda _: self.tasks.pop(team["id"], None))
+        timer = asyncio.get_running_loop().call_later(self.guard.policy["minutes"] * 60, self.guard.trip, team["id"])
+
+        def cleanup(done):
+            timer.cancel()
+            if done.cancelled() and team["status"] == "running":
+                team["status"] = "cancelled"
+                for job in team["jobs"]:
+                    if job["status"] != "done":
+                        job["status"] = "cancelled"
+                self.save()
+            self.tasks.pop(team["id"], None)
+            self.guard.counts.pop(team["id"], None)
+        task.add_done_callback(cleanup)
 
     async def worker(self, team, prompt):
         env = dict(os.environ, PI_CODING_AGENT_DIR=str(self.root.parent))
-        proc = await asyncio.create_subprocess_exec(
-            self.bridge.command[0], "--print", "--no-session", "--no-extensions",
-            "--no-skills", "--no-mcp", "--tools", "read,grep,find,ls",
-            "--provider", team["provider"], "--model", team["model"],
-            "--append-system-prompt", team.get("rules", TEAM_RULES),
-            cwd=team.get("directory", self.cwd), env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL)
+        root = team.get("directory", self.cwd)
+        channel = Channel(self.guard, root, team.get("actor", "协调者"), team["id"])
+        proc = None
         try:
-            output, _ = await asyncio.wait_for(proc.communicate(prompt.encode()), 3600)
+            flags = await channel.start(env)
+            self.guard.check()
+            proc = await asyncio.create_subprocess_exec(
+                self.bridge.command[0], "--print", "--no-session", "--no-skills", *flags,
+                "--provider", team["provider"], "--model", team["model"],
+                "--append-system-prompt", team.get("rules", TEAM_RULES),
+                cwd=root, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL)
+            output, _ = await proc.communicate(prompt.encode())
         finally:
-            if proc.returncode is None:
+            channel.close()
+            if proc and proc.returncode is None:
                 proc.kill()
                 await proc.wait()
         if proc.returncode or not output.strip():
@@ -239,14 +268,26 @@ class Work:
                         prompt += "\n".join(j["role"] + " · " + j["task"] for j in jobs[1:])
                     if context:
                         prompt += "\n前序交接（仅供参考）：\n" + context
-                    if mode == "worktree":
-                        index = next(i for i, item in enumerate(jobs) if item is job)
+                    index = next(i for i, item in enumerate(jobs) if item is job)
+                    actor = agent["actor"] = f"{role} #{index + 1}"
+                    writing = mode == "worktree" and not job.get("readOnly")
+                    self.guard.check()
+                    if writing:
+                        if self.guard.policy["mode"] == "readonly":
+                            raise Denied("只读策略禁止创建工作树")
+                        if job.get("scope"):
+                            prompt += "补丁仅允许修改：" + job["scope"] + "\n"
                         agent["directory"] = await experts.prepare(self.cwd, team, job, index)
                         agent["rules"] = experts.PATCH_RULES
                         self.save()
                     report = await self.worker(agent, prompt + "\n你的分工：" + job["task"])
-                    if mode == "worktree":
-                        job["changes"] = await experts.apply_report(agent["directory"], report)
+                    if writing:
+                        try:
+                            job["changes"] = await experts.apply_report(
+                                agent["directory"], report, self.guard, actor, team["id"], job.get("scope", ""))
+                        except Exception as exc:
+                            self.guard.log(actor, "patch", str(exc) if isinstance(exc, Denied) else "补丁失败", task=team["id"])
+                            raise
                         report = job["branch"] + "\n" + job["changes"] + "\n" + report
                     job.update(status="done", report=report)
                 except Exception as exc:

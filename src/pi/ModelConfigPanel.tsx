@@ -197,6 +197,9 @@ export const ModelConfigPanel: React.FC<Props> = ({ api, onApplied, onClose, emb
           </button>
         ))}
       </div>
+      {['market','plugins','mcp'].includes(tab) && <div className="pi-rpc-hint pi-rpc-config-dir">
+        安全策略已停用 MCP 与第三方扩展的自动加载。配置会保留，手动安装仍可能执行第三方代码。
+      </div>}
       {tab === 'market' || tab === 'rules' ? (
         <AgentSettings key={tab} api={api} market={tab === 'market'} onApplied={onApplied} />
       ) : tab !== 'model' ? (

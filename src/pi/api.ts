@@ -205,7 +205,7 @@ export interface PiAssistantEvent {
 
 export interface PiCommand { name: string; description: string; source?: string }
 export interface MarketPackage { name: string; version: string; description: string; author: string }
-export interface Expert { role: string; task: string; model?: string; provider?: string }
+export interface Expert { scope?: string; readOnly?: boolean; role: string; task: string; model?: string; provider?: string }
 export type TeamMode = 'parallel' | 'pipeline' | 'lead' | 'worktree';
 export interface Team {
   mode?: TeamMode; base?: string;
@@ -226,6 +226,14 @@ export interface Preferences {
 }
 
 export class PiRpcApi {
+  async safety(change?: Record<string, unknown>): Promise<import('./SafetyPanel').SafetyState> {
+    const res = await fetch(this._endpoint('safety'), change ? {
+      method: 'POST', headers: getHeaders(), body: JSON.stringify(change)
+    } : {});
+    if (!res.ok) throw Error((await res.json().catch(() => ({}))).error || res.statusText);
+    return res.json();
+  }
+
   async work(change?: Record<string, unknown>): Promise<WorkState> {
     const res = await fetch(this._endpoint('work'), change ? {
       method: 'POST', headers: getHeaders(), body: JSON.stringify(change)

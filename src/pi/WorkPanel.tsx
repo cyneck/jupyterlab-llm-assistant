@@ -181,6 +181,12 @@ export function TeamPanel({work, act, draft, models}: TeamProps) {
         </div>
         <textarea className="pi-rpc-input" aria-label={'专家职责 '+(i+1)} rows={2} placeholder="职责、范围与交付物"
           value={member.task} onChange={e => edit(i,{task:e.target.value})}/>
+        {mode==='worktree' && <div>
+          <label><input type="checkbox" checked={!!member.readOnly}
+            onChange={e => edit(i,{readOnly:e.target.checked})}/>只读</label>
+          {!member.readOnly && <input aria-label={'可写路径 '+(i+1)} value={member.scope || ''}
+            placeholder="可写文件或目录，留空为整个工作树" onChange={e => edit(i,{scope:e.target.value})}/>}
+        </div>}
         <select aria-label={'专家模型 '+(i+1)} className="pi-rpc-select"
           value={member.model ? JSON.stringify([member.provider,member.model]) : ''}
           onChange={e => {
@@ -198,7 +204,7 @@ export function TeamPanel({work, act, draft, models}: TeamProps) {
         <button className="pi-rpc-button pi-rpc-primary"
           disabled={saving || !goal.trim() || experts.some(e => !e.role.trim() || !e.task.trim())}
           onClick={async () => {
-            if (mode==='worktree' && !window.confirm('将创建 ' + experts.length + ' 个独立分支和工作树，并在其中应用补丁。继续？')) return;
+            if (mode==='worktree' && !window.confirm('将创建 ' + experts.filter(e => !e.readOnly).length + ' 个独立分支和工作树，并在其中应用补丁。继续？')) return;
             setSaving(true);
             try { await act({action:'team',goal,mode,experts,confirmWorktree:mode==='worktree'}); setGoal(''); showTasks(true); }
             catch { /* The panel displays server errors. */ }
@@ -213,8 +219,8 @@ export function TeamPanel({work, act, draft, models}: TeamProps) {
       <button onClick={() => {
         const key = team.mode || 'parallel';
         setMode(key);
-        setRosters(prev => ({ ...prev, [key]: team.jobs.map(({role,task,model,provider}) =>
-          ({role:role || '研究员', task, model, provider})) }));
+        setRosters(prev => ({ ...prev, [key]: team.jobs.map(({role,task,model,provider,scope,readOnly}) =>
+          ({role:role || '研究员', task, model, provider, scope, readOnly})) }));
         showTasks(false);
       }}>复用阵容</button>
       <p>{team.model} · {new Date(team.created * 1000).toLocaleString()}</p>
@@ -222,7 +228,7 @@ export function TeamPanel({work, act, draft, models}: TeamProps) {
       <span> {labels[team.status]}</span>
       {team.jobs.map((j,i) => <details key={i}>
         <summary>{labels[j.status]} · {j.role || '研究员'} · {j.task}</summary>
-        <small>{j.model || team.model}</small>
+        <small>{j.model || team.model} · {team.mode==='worktree' && !j.readOnly ? '可写 ' + (j.scope || '独立工作树') : '只读'}</small>
         {j.worktree && <pre>{j.branch}{'\n'}{j.worktree}{'\n'}{j.changes}</pre>}
         <pre>{j.report}</pre>
       </details>)}

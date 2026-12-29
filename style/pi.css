@@ -1041,3 +1041,52 @@
   .pi-mode-grid { grid-template-columns: 1fr; }
   .pi-team-tabs button { padding-inline: 6px; }
 }
+
+.pi-app-btn.pi-emergency {
+  color: var(--jp-error-color1);
+  border-color: currentColor;
+  white-space: nowrap;
+}
+.pi-approvals {
+  max-height: 38%;
+  overflow: auto;
+  width: var(--pi-width, 96%);
+  margin: 6px auto;
+  flex: none;
+}
+.pi-approvals section {
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color2);
+  border-left: 3px solid var(--jp-warn-color1);
+  border-radius: 8px;
+  padding: 12px;
+  margin-block: 6px;
+}
+.pi-approvals, .pi-safety { overflow-wrap: anywhere; line-height: 1.55; }
+.pi-approvals p, .pi-safety p { margin: 6px 0; }
+.pi-approvals pre { white-space: pre-wrap; max-height: 170px; overflow: auto; }
+.pi-approvals button, .pi-safety details button { margin: 6px 6px 0 0; }
+.pi-approvals summary, .pi-safety summary { cursor: pointer; padding-block: 6px; }
+.pi-safety details { border-bottom: 1px solid var(--jp-border-color2); padding-block: 6px; }
+.pi-safety form label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.pi-safety textarea { width: 100%; }
+.pi-safety input[type=number] {
+  width: 72px;
+  color: inherit;
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color1);
+  padding: 5px;
+}
+.pi-expert > div + textarea + div { margin: 8px 0; }
+.pi-expert input[placeholder^="可写"] { font-weight: normal; border-bottom: 1px solid var(--jp-border-color2); }
+@container (max-width: 690px) {
+  .pi-app-header { flex-wrap: wrap; padding-block: 5px; }
+  .pi-nav { order: 3; width: 100%; overflow-x: auto; }
+}

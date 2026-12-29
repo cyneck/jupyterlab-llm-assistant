@@ -16,6 +16,7 @@ import {
   PiSessionStats,
   PiStatus, WorkState
 } from './api';
+import { Approvals, SafetyPanel, SafetyState } from './SafetyPanel';
 import { SessionTree, TeamPanel } from './WorkPanel';
 import { FileGitPanel } from './FileGitPanel';
 import { ModelConfigPanel } from './ModelConfigPanel';
@@ -192,7 +193,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const [dialog, setDialog] = useState<PiExtensionUiRequest | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
-  const [pane, setPane] = useState<'sessions' | 'files' | 'config' | 'team' | null>(null);
+  const [pane, setPane] = useState<'sessions' | 'files' | 'config' | 'team' | 'safety' | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const [rightTab, setRightTab] = useState<'files' | 'config'>('files');
@@ -281,8 +282,33 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     [refreshAll]
   );
 
+  const [safety, setSafety] = useState<SafetyState>();
+  const safetyRequest = useRef(0);
+  const refreshSafety = useCallback(() => {
+    const request = ++safetyRequest.current;
+    void apiRef.current.safety().then(state => {
+      if (request === safetyRequest.current) setSafety(state);
+    }).catch(err => setError(String(err)));
+  }, []);
+  const protect = async (change: Record<string,unknown>) => {
+    try {
+      setError(null);
+      await apiRef.current.safety(change);
+      refreshSafety();
+      if (change.action === 'resume') {
+        await refreshAll();
+        await loadMessages();
+      }
+    } catch (e) { setError(String(e)); refreshSafety(); }
+  };
+
   const handleEvent = useCallback(
     (event: PiAssistantEvent) => {
+      if (event.type === 'safety_tripped') {
+        setError('任务已达到安全限制并停止，请打开安全面板查看审计记录。');
+        return;
+      }
+      if (event.type === 'safety_changed') { refreshSafety(); return; }
       if (event.type === 'work_changed') { refreshWork(); return; }
       if (event.type === 'auto_retry_start') {
         setError(null);
@@ -394,10 +420,8 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       if (event.type === 'agent_settled' || event.type === 'pi_rpc_process_exit') {
         setCompacting(false);
         setBusy(false);
-        void refreshAll();
-        if (event.type === 'pi_rpc_process_exit') {
-          appendSystem('pi 进程已退出，发送下一条消息时将自动重启。');
-        }
+        if (event.type === 'agent_settled') void refreshAll();
+        else refreshSafety();
         return;
       }
       if (event.type === 'response' && event.command === 'prompt') {
@@ -415,13 +439,15 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
         }
       }
     },
-    [appendSystem, ensureAssistant, loadMessages, nextId, refreshAll, refreshWork]
+    [appendSystem, ensureAssistant, loadMessages, nextId, refreshAll, refreshWork, refreshSafety]
   );
 
   useEffect(() => {
     let mounted = true;
     const source = apiRef.current.subscribe(handleEvent);
     source.addEventListener('open', refreshWork);
+    source.addEventListener('open', refreshSafety);
+    refreshSafety();
     refreshWork();
     void apiRef.current.command<{ isStreaming: boolean; isCompacting: boolean }>({ type: 'get_state' })
       .then(state => { if (mounted) { setBusy(state.isStreaming); setCompacting(state.isCompacting); } })
@@ -435,7 +461,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       mounted = false;
       source.close();
     };
-  }, [handleEvent, loadMessages, refreshAll, refreshWork]);
+  }, [handleEvent, loadMessages, refreshAll, refreshWork, refreshSafety]);
 
   useEffect(() => {
     if (follow.current && listRef.current) {
@@ -634,7 +660,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const sessionProps: SessionWorkspaceProps = {
     sessions,
     activeSessionFile,
-    busy: busy || compacting || posting || queue.length > 0,
+    busy: !!safety?.stopped || busy || compacting || posting || queue.length > 0,
     models,
     currentModel,
     thinkingLevel,
@@ -662,6 +688,13 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `);
   };
 
+  const emergency = <button className="pi-app-btn pi-emergency" onClick={() =>
+    void protect({action:safety?.stopped ? 'resume' : 'stop'})}>
+    {safety?.stopped ? '解除停止' : '全部停止'}
+  </button>;
+  const notice = safety?.stopped ?
+    <div className="pi-rpc-error" role="alert">代理已锁定。解除停止后，队列仍需手动继续。</div> :
+    safety && <Approvals state={safety} act={protect}/>;
   const stream = <MessageStream items={items} listRef={listRef} follow={follow} draft={draft} restore={added => setFiles(prev => [...prev, ...added])} branch={branch} locked={sessionProps.busy} />;
   const composer = (
     <>
@@ -683,10 +716,11 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
           <button disabled={posting} title="撤回到输入框" onClick={() => updateQueue('withdraw',q.id)}>×</button>
         </div>)}
       </div>}
-      <Composer api={apiRef.current} files={files} setFiles={setFiles}
+      {!safety?.stopped && <Composer api={apiRef.current} files={files} setFiles={setFiles}
         actions={{
           new: { description: '新建会话', run: onNew },
           compact: { description: '压缩当前上下文', run: onCompact },
+          safety: { description: '安全策略与检查点', run: () => setPane('safety') },
           team: { description: '团队任务', run: () => setPane('team') },
           tree: { description: '完整会话树', run: () => {setTree(true);setPane('sessions');} },
           history: { description: '历史会话', run: () => {setTree(false);setPane('sessions');} },
@@ -694,7 +728,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
           settings: { description: '模型与配置', run: () => { setPane('config'); setRightTab('config'); } },
           ...(busy ? { stop: { description: '停止执行', run: () => void abort() } } : {})
         }}
-        session={sessionProps} editor={editor} input={input} setInput={setInput} send={send} busy={busy} abort={abort} />
+        session={sessionProps} editor={editor} input={input} setInput={setInput} send={send} busy={busy} abort={abort} />}
     </>
   );
   const dialogNode = dialog ? (
@@ -733,19 +767,20 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
             )}
           </div>
           <nav className="pi-nav" aria-label="工作区">
-            {(['sessions', 'files', 'team', 'config'] as const).map(key => (
+            {(['sessions', 'files', 'team', 'safety', 'config'] as const).map(key => (
               <button key={key} aria-pressed={pane === key} onClick={() => {
                 setPane(pane === key ? null : key);
                 if (key === 'files' || key === 'config') setRightTab(key);
               }}>
-                {{ sessions: '历史会话', files: '文件 / Git', team: '团队', config: '配置' }[key]}
+                {{ sessions: '历史会话', files: '文件 / Git', team: '团队', safety: '安全', config: '配置' }[key]}
               </button>
             ))}
-            <span role="status">{compacting ? '压缩上下文中…' : busy ? '执行中…' : status?.available ? '已连接' : '未连接'}</span>
+            <span role="status">{safety?.stopped ? '已锁定' : compacting ? '压缩上下文中…' : busy ? '执行中…' : status?.available ? '已连接' : '未连接'}</span>
           </nav>
           <div className="pi-app-header-actions">
             <button className="pi-app-btn" disabled={sessionProps.busy} onClick={onNew} title="新建独立会话">＋<span> 新建会话</span></button>
             <button className="pi-app-btn" onClick={() => void refreshAll()} title="刷新状态">↻</button>
+            {emergency}
           </div>
         </header>
 
@@ -765,8 +800,13 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
           <main className="pi-app-center">
             {error && <div className="pi-rpc-error">{error}</div>}
             {stream}
+            {notice}
             {composer}
           </main>
+          {pane === 'safety' && <aside className="pi-app-right pi-team-pane">
+            {error && <div role="alert" className="pi-rpc-error">{error}</div>}
+            {safety ? <SafetyPanel state={safety} act={protect}/> : <button onClick={refreshSafety}>重新加载策略</button>}
+          </aside>}
           <aside hidden={pane !== 'team'} className="pi-app-right pi-team-pane">
             {error && <div role="alert" className="pi-rpc-error">{error}</div>}
             <TeamPanel models={models} work={work} act={act} draft={draft}/>
@@ -829,6 +869,8 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       <div className="pi-rpc-header">
         <span className="pi-rpc-title">Pi Coding Agent</span>
         <div className="pi-rpc-inline-actions">
+          {emergency}
+          <button className="pi-rpc-link" onClick={() => setPane(pane==='safety'?null:'safety')}>安全</button>
           <button
             className="pi-rpc-link"
             onClick={() => setShowFiles(true)}
@@ -863,7 +905,8 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       </div>
       <SessionWorkspace {...sessionProps} />
       {error && <div className="pi-rpc-error">{error}</div>}
-      {stream}
+      {pane==='safety' && safety ? <SafetyPanel state={safety} act={protect}/> : stream}
+      {notice}
       {composer}
       {dialogNode}
     </div>
@@ -887,7 +930,7 @@ const MessageStream: React.FC<{
       <div className="pi-rpc-empty">
         <b>π</b>
         <h2>从哪里开始？</h2>
-        <p>Pi 可以读写当前目录的文件并执行命令。选择示例后可编辑再发送。</p>
+        <p>Pi 按安全策略访问工作区。选择示例后可编辑再发送。</p>
         {[
           ['了解项目', '梳理当前项目的目录结构、入口和运行步骤。只读分析，不修改文件。'],
           ['检查 Notebook', '检查当前目录中的 Notebook，指出可能导致运行失败的单元格并解释原因。'],
