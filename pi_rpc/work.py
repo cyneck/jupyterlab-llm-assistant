@@ -73,6 +73,8 @@ class Work:
             self.active = True
             self.failed = False
         elif kind == "message_end" and (record.get("message") or {}).get("role") == "assistant":
+            message = record["message"]
+            self.guard.task_models[self.guard.main] = (message.get("provider"), message.get("model"))
             self.failed = record["message"].get("stopReason") in ("error", "aborted")
         elif kind in ("agent_settled", "pi_rpc_process_exit"):
             self.active = False
@@ -206,6 +208,7 @@ class Work:
             self.guard.check()
             self.teams.insert(0, team)
         self.guard.counts.pop(team["id"], None)
+        self.guard.task_models[team["id"]] = (team["provider"], team["model"])
         team["status"] = "running"
         task = asyncio.create_task(self.run_team(team))
         self.tasks[team["id"]] = task
@@ -221,6 +224,7 @@ class Work:
                 self.save()
             self.tasks.pop(team["id"], None)
             self.guard.counts.pop(team["id"], None)
+            self.guard.task_models.pop(team["id"], None)
         task.add_done_callback(cleanup)
 
     async def worker(self, team, prompt):
@@ -277,7 +281,7 @@ class Work:
                             raise Denied("只读策略禁止创建工作树")
                         if job.get("scope"):
                             prompt += "补丁仅允许修改：" + job["scope"] + "\n"
-                        agent["directory"] = await experts.prepare(self.cwd, team, job, index)
+                        agent["directory"] = await experts.prepare(self.cwd, team, job, index, self.guard)
                         agent["rules"] = experts.PATCH_RULES
                         self.save()
                     report = await self.worker(agent, prompt + "\n你的分工：" + job["task"])

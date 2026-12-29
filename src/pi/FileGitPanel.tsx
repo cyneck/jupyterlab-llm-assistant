@@ -182,15 +182,15 @@ export const FileGitPanel: React.FC<Props> = ({ api, cwd, onInsertPath, onApplie
           </button>
         </div>
       )}
-      <div className="pi-rpc-config-tabs">
+      <div className="pi-rpc-config-tabs pi-scope">
         <button
-          className={`pi-rpc-link ${tab === 'files' ? 'pi-rpc-tab-active' : ''}`}
+          aria-pressed={tab === 'files'}
           onClick={() => setTab('files')}
         >
           文件
         </button>
         <button
-          className={`pi-rpc-link ${tab === 'git' ? 'pi-rpc-tab-active' : ''}`}
+          aria-pressed={tab === 'git'}
           onClick={() => setTab('git')}
         >
           Git · {gitStatus?.changes.length || 0}

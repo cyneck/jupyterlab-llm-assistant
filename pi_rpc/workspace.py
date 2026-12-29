@@ -126,6 +126,37 @@ def _git(root: Path, *args: str, timeout: int = 20) -> subprocess.CompletedProce
         raise WorkspaceError("git command timed out") from exc
 
 
+def initialize_repository(root, guard):
+    """Create local metadata only, never stage user files or alter an existing repository."""
+    root = Path(root).resolve()
+    if (not root.is_dir() or not guard.policy["autoInitGit"] or guard.stopped or guard.policy["mode"] == "readonly"
+            or root == root.parent or root == Path.home().resolve()):
+        return False
+    # Respect existing worktrees, nested directories and even broken .git pointers.
+    if any(os.path.lexists(folder / ".git") for folder in (root, *root.parents)):
+        return False
+    if any(os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        return False
+    if (root / "HEAD").exists() and (root / "objects").is_dir():
+        return False
+    try:
+        guard.check_writable(root, root / ".git", recursive=True)
+        if _git(root, "rev-parse", "--git-dir").returncode == 0:
+            return False
+        result = _git(root, "init", "--quiet", "--template=")
+        if result.returncode:
+            raise WorkspaceError("无法初始化本地仓库")
+        info = root / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        with (info / "exclude").open("x", encoding="utf8") as stream:
+            stream.write(".pi/\n.llm-assistant/\n.env\n.env.*\n.ipynb_checkpoints/\n")
+    except (OSError, ValueError):
+        guard.log("系统", "Git 初始化", "路径只读、未安装 Git 或目录不可写", [str(root)])
+        return False
+    guard.log("系统", "Git 初始化", "已创建本地仓库，未暂存或提交文件", [str(root)])
+    return True
+
+
 def _ensure_repo(root: Path) -> None:
     result = _git(root, "rev-parse", "--is-inside-work-tree")
     if result.returncode != 0 or result.stdout.strip() != "true":

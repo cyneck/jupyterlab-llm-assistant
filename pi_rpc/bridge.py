@@ -124,6 +124,7 @@ class PiRpcBridge:
         self.work = None
         self.channel = None
         self._safety = None
+        self._initialized_root = None
         self._counter = 0
         self._tasks: list = []
         self._last_error: Optional[str] = None
@@ -136,6 +137,12 @@ class PiRpcBridge:
             from .safety import Safety
             self._safety = Safety(self)
         return self._safety
+
+    def initialize_workspace(self, *, refresh=False):
+        if refresh or self._initialized_root != self.cwd:
+            from .workspace import initialize_repository
+            initialize_repository(self.cwd, self.safety)
+            self._initialized_root = self.cwd
 
     def close_channel(self):
         if self.channel:
@@ -160,6 +167,7 @@ class PiRpcBridge:
         """Start the pi RPC child process if it is not already running."""
         async with self._lock:
             self.safety.check()
+            self.initialize_workspace()
             if self._proc is not None and self._proc.returncode is None:
                 return
 

@@ -50,7 +50,7 @@ fields = ["description", "authors", "urls"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = ["jupyterlab_llm_assistant/labextension"]
-exclude = [".github", "binder"]
+exclude = [".github", ".claude", ".vscode", ".pi", ".llm-assistant", "binder", "/lib"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["jupyterlab_llm_assistant", "pi_rpc"]

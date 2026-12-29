@@ -12,6 +12,7 @@ def load_jupyter_server_extension(server_app):
     from .handlers import setup_handlers
 
     bridge = PiRpcBridge()
+    bridge.initialize_workspace()
     setup_handlers(server_app.web_app, bridge)
     server_app.web_app.settings["pi_rpc_bridge"] = bridge
     status = bridge.status()

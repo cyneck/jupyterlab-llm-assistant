@@ -16,6 +16,7 @@ import weakref
 from collections import deque
 from pathlib import Path
 
+from . import reviewer
 from .config import resolve_agent_dir
 from .preferences import atomic_write
 
@@ -66,7 +67,17 @@ SUFFIXES = (
     ".npz",
     ".csv",
 )
-DEFAULT = dict(mode="safe", protected=[], maxFiles=20, maxOps=500, failures=3, minutes=60)
+DEFAULT = dict(
+    mode="safe",
+    protected=[],
+    readOnlyPaths=[],
+    autoInitGit=True,
+    reviewer=reviewer.DEFAULT_REVIEWER,
+    maxFiles=20,
+    maxOps=500,
+    failures=3,
+    minutes=60,
+)
 LIMITS = dict(maxFiles=20, maxOps=500, failures=10, minutes=60)
 SECRET = re.compile(r"(?i)(?:api[_-]?key|password|passwd|secret|bearer|token|authorization|sk-[\w-]{10})")
 
@@ -91,6 +102,17 @@ def validate_path(name, allow_root=False):
     if ":" in name or any(p in ("", ".", "..") for p in name.split("/")) or Path(name).is_absolute():
         raise Denied("仅允许工作区相对路径")
     return name
+
+
+def read_only_rule(value):
+    if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
+        raise Denied("只读路径无效")
+    path = Path(value.strip())
+    if ".." in path.parts or (path.anchor and not path.is_absolute()):
+        raise Denied("请使用绝对路径或工作区内的相对路径")
+    if path.is_absolute():
+        return str(path.resolve())
+    return validate_path(path.as_posix(), allow_root=True)
 
 
 def preview(name, old, new):
@@ -163,6 +185,7 @@ class Safety:
         self.pending = {}
         self.locks = {}
         self.counts = {}
+        self.task_models = {}
         self.stopped = (self.store / "STOP").exists()
         self.epoch = 0
         self.main = uuid.uuid4().hex
@@ -184,7 +207,7 @@ class Safety:
         self.notify()
 
     def configure(self, data):
-        policy = dict(DEFAULT, **data)
+        policy = dict(self.policy, **data)
         if set(policy) != set(DEFAULT) or policy["mode"] not in ("safe", "readonly", "review"):
             raise Denied("未知策略")
         for k, limit in LIMITS.items():
@@ -194,6 +217,10 @@ class Safety:
             raise Denied("保护目录格式错误")
         for item in policy["protected"]:
             validate_path(item)
+        if not isinstance(policy["readOnlyPaths"], list) or type(policy["autoInitGit"]) is not bool:
+            raise Denied("只读路径或仓库配置无效")
+        policy["readOnlyPaths"] = list(dict.fromkeys(read_only_rule(p) for p in policy["readOnlyPaths"]))
+        reviewer.validate(policy["reviewer"])
         atomic_write(self.settings, json.dumps(policy))
         self.invalidate()
         self.policy = policy
@@ -221,6 +248,7 @@ class Safety:
             self.timer.cancel()
             self.timer = None
         self.counts.pop(self.main, None)
+        self.task_models.pop(self.main, None)
 
     def trip(self, task):
         info = self.counts.setdefault(task, {})
@@ -288,6 +316,31 @@ class Safety:
                 raise Denied("文件超过 5 MB")
         return p
 
+    def check_writable(self, root, path, recursive=False):
+        # Compare complete components, including missing descendants and case variants.
+        root = Path(root).resolve()
+        target = Path(canonical(Path(path).resolve()))
+        for rule in self.policy["readOnlyPaths"]:
+            boundary = Path(canonical(root / rule))
+            if (
+                target == boundary
+                or boundary in target.parents
+                or (recursive and target in boundary.parents)
+            ):
+                raise Denied("只读路径禁止修改、删除或恢复")
+
+    def check_worktree(self, root, path, removing=False):
+        self.check()
+        if self.policy["mode"] == "readonly":
+            raise Denied("只读策略禁止变更工作树")
+        target = Path(path).expanduser().resolve()
+        self.check_writable(root, Path(root) / ".git", recursive=True)
+        self.check_writable(root, target, recursive=True)
+        if removing:
+            for rule in self.policy["readOnlyPaths"]:
+                if not Path(rule).is_absolute() and (target / rule).exists():
+                    raise Denied("工作树包含只读目录，禁止删除")
+
     def read(self, root, rel):
         p = self.path(root, rel)
         if not p.exists():
@@ -321,7 +374,65 @@ class Safety:
             protected=sorted(BLOCKED) + [".env*"] + ["*" + s for s in SUFFIXES],
         )
 
-    async def approve(self, actor, action, task, paths, reason, diff, root):
+    async def _review_settings(self, task):
+        settings = self.policy["reviewer"]
+        if settings["model"]:
+            return settings
+        # Keep team reviews bound to the original lead, even after a chat model switch.
+        provider, model = self.task_models.get(task, (None, None))
+        if task == self.main and not (provider and model):
+            state = await self.bridge.send_command({"type": "get_state"}, wait_response=True, timeout=5)
+            if state.get("success") and task == self.main:
+                current = state["data"].get("model") or {}
+                provider, model = current.get("provider"), current.get("id")
+        if not provider or not model:
+            return None
+        resolved = dict(settings, provider=provider, model=model)
+        reviewer.validate(resolved)
+        return resolved
+
+    async def _audit(self, card, future, request, manual):
+        if future.done():
+            return
+        actor = "审批代理"
+        decision, note = "manual", "材料过长或可能包含敏感信息，未发送给模型"
+        try:
+            if request is not None:
+                settings = await self._review_settings(card["task"])
+                if future.done():
+                    return
+                if settings is None:
+                    note = "无法确定主任务模型"
+                else:
+                    actor += " · " + settings["provider"] + "/" + settings["model"]
+                    decision, note = await asyncio.wait_for(
+                        reviewer.review(self.bridge, settings, request), settings["timeout"]
+                    )
+        except asyncio.TimeoutError:
+            note = "审批代理超时"
+        except Exception:
+            note = "模型不可用或返回格式无效"
+        if future.done() or time.time() >= card["expires"]:
+            return
+        if SECRET.search(note):
+            note = "理由包含疑似敏感信息，已隐藏"
+        if decision == "allow" and manual:
+            decision, note = "manual", "模型建议允许，策略要求人工确认。" + note
+        label = {"allow": "自动允许", "deny": "自动拒绝", "manual": "转人工"}[decision]
+        card.update(reviewing=False, reviewNote=note, autoDenied=decision == "deny")
+        self.log(
+            actor,
+            card["action"],
+            label + " · " + note,
+            card["paths"],
+            card["task"],
+        )
+        if decision != "manual":
+            future.set_result(decision == "allow")
+
+    async def approve(
+        self, actor, action, task, paths, reason, diff, root, changes=None, old=None, manual=False
+    ):
         key = uuid.uuid4().hex
         card = dict(
             id=key,
@@ -335,21 +446,52 @@ class Safety:
             task=task,
         )
         future = asyncio.get_running_loop().create_future()
+        card["reviewing"] = self.policy["reviewer"]["enabled"]
         self.pending[key] = card, future
+        audit = None
         try:
-            self.log(actor, action, "待审批", paths, task)
+            self.log(actor, action, "自动审核中" if card["reviewing"] else "待审批", paths, task)
+            if card["reviewing"]:
+                # Never pass a shortened preview off as the complete proposed change.
+                payload = dict(action=action, paths=paths, reason=reason, actor=actor, workspace=str(root))
+                if changes is None:
+                    payload["command"] = diff
+                elif sum(len(x or b"") for x in [*changes.values(), *old.values()]) <= 12000:
+                    payload["files"] = [
+                        {
+                            "path": n,
+                            "before": old[n].decode() if old[n] is not None else None,
+                            "after": changes[n].decode() if changes[n] is not None else None,
+                        }
+                        for n in paths
+                    ]
+                else:
+                    payload = None
+                request = json.dumps(payload, ensure_ascii=False) if payload else None
+                if request and (len(request) > 16000 or SECRET.search(request)):
+                    request = None
+                audit = asyncio.create_task(
+                    self._audit(card, future, request, manual or self.policy["mode"] == "review")
+                )
             if not await asyncio.wait_for(future, 300):
+                if card.get("autoDenied"):
+                    raise Denied("审批代理拒绝：" + card["reviewNote"])
                 raise Denied("审批已拒绝或撤销")
         except asyncio.TimeoutError:
             raise Denied("审批已过期")
         finally:
             self.pending.pop(key, None)
+            if audit is not None:
+                audit.cancel()
+                await asyncio.gather(audit, return_exceptions=True)
             self.notify()
 
     def decide(self, key, allow):
         card, future = self.pending.get(key, (None, None))
         if not card or future.done() or time.time() >= card["expires"] or type(allow) is not bool:
             raise Denied("审批已失效")
+        if allow and card.get("reviewing"):
+            raise Denied("安全审核尚未完成")
         self.log("用户", card["action"], "允许一次" if allow else "拒绝", card["paths"], card["task"])
         future.set_result(allow)
 
@@ -392,6 +534,7 @@ class Safety:
         if len({canonical(p) for p in paths.values()}) != len(paths):
             raise Denied("路径冲突")
         for name, path in paths.items():
+            self.check_writable(root, path)
             if scope and not (name == scope or name.startswith(scope + "/")):
                 raise Denied("超出专家写入范围")
             if canonical(path) in self.locks:
@@ -421,21 +564,30 @@ class Safety:
                     reasons.add("覆盖或大量删减已有文件")
                 if max(len(old[n] or b""), len(data or b"")) > 256 * 1024:
                     reasons.add("大文件")
-            if not restore and (reasons or len(names) > 1 or self.policy["mode"] == "review"):
+            audit_enabled = self.policy["reviewer"]["enabled"]
+            if not restore and (
+                audit_enabled or reasons or len(names) > 1 or self.policy["mode"] == "review"
+            ):
                 diff = "\n".join(preview(n, old[n], changes[n]) for n in names)
                 await self.approve(
                     actor,
                     action,
                     task,
                     names,
-                    "、".join(sorted(reasons)) or "批量或逐次审批",
+                    "、".join(sorted(reasons)) or ("批量变更" if len(names) > 1 else "文件变更"),
                     diff[:12000],
                     root,
+                    changes,
+                    old,
+                    manual=len(names) > 1
+                    or any(data is None for data in changes.values())
+                    or bool(reasons - {"可执行脚本", "Python 文件或进程操作"}),
                 )
             self.check(epoch)
             if root.resolve(strict=True) != root or not os.path.samestat(original_root, root.stat()):
                 raise Denied("工作区已更换，拒绝覆盖")
             for n in names:
+                self.check_writable(root, paths[n])
                 if self.read(root, n) != old[n]:
                     raise Denied("审批后文件已改变，拒绝覆盖")
             key = str(time.time_ns()) + "-" + uuid.uuid4().hex

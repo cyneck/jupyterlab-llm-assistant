@@ -454,6 +454,7 @@ class PiSafetyHandler(PiResourcesMutationHandler):
                 guard.resume()
             elif action == "save":
                 guard.configure(data["policy"])
+                self.bridge.initialize_workspace(refresh=True)
             elif action == "decide":
                 guard.decide(data["id"], data["allow"])
                 await asyncio.sleep(0)
@@ -715,6 +716,7 @@ class PiGitWorktreesHandler(PiRpcBaseHandler):
             self._write_error(400, "JSON object required")
             return
         try:
+            self.bridge.safety.check_worktree(self.bridge.cwd, str(payload.get("path", "")))
             result = worktree_add(
                 self.bridge.cwd,
                 str(payload.get("path", "")),
@@ -725,7 +727,7 @@ class PiGitWorktreesHandler(PiRpcBaseHandler):
                 self.bridge.cwd = result["activatedPath"]
                 await self.bridge.shutdown()
             self._write_json({"ok": True, **result, "status": self.bridge.status()})
-        except WorkspaceError as exc:
+        except ValueError as exc:
             self._write_error(400, str(exc))
         except Exception as exc:
             logger.exception("worktree_add failed")
@@ -740,6 +742,7 @@ class PiGitWorktreesHandler(PiRpcBaseHandler):
             return
         try:
             path = str(payload.get("path", "")) if isinstance(payload, dict) else ""
+            self.bridge.safety.check_worktree(self.bridge.cwd, path, removing=True)
             result = worktree_remove(self.bridge.cwd, path)
             if path and os.path.normcase(os.path.normpath(path)) == os.path.normcase(
                 os.path.normpath(str(self.bridge.cwd))
@@ -747,7 +750,7 @@ class PiGitWorktreesHandler(PiRpcBaseHandler):
                 self.bridge.cwd = str(self._root_worktree())
                 await self.bridge.shutdown()
             self._write_json({"ok": True, **result, "status": self.bridge.status()})
-        except WorkspaceError as exc:
+        except ValueError as exc:
             self._write_error(400, str(exc))
         except Exception as exc:
             logger.exception("worktree_remove failed")
