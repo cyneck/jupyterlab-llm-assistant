@@ -14,7 +14,7 @@ from pi_rpc.config import (
     delete_provider,
     get_config,
     save_provider,
-    test_provider,
+    test_provider as check_provider,
 )
 
 
@@ -152,7 +152,7 @@ class ConfigTests(unittest.TestCase):
                     "models": "mock-model",
                 },
             )
-            ok = test_provider(
+            ok = check_provider(
                 self.agent_dir,
                 {
                     "providerId": "mock",
@@ -166,7 +166,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(ok["status"], 200)
             self.assertGreaterEqual(ok["latencyMs"], 0)
 
-            bad = test_provider(
+            bad = check_provider(
                 self.agent_dir,
                 {
                     "providerId": "mock",
@@ -181,6 +181,7 @@ class ConfigTests(unittest.TestCase):
             self.assertNotIn("good-key", bad["message"])
         finally:
             srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

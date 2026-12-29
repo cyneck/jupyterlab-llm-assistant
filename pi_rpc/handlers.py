@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
+from tornado.iostream import StreamClosedError
 
 from .bridge import PiRpcBridge
 from .config import (
@@ -150,7 +151,7 @@ class PiEventsHandler(PiRpcBaseHandler):
 
                 self.write("data: " + json.dumps(record, ensure_ascii=False) + "\n\n")
                 await self.flush()
-        except (asyncio.CancelledError, ConnectionResetError):
+        except (asyncio.CancelledError, ConnectionResetError, StreamClosedError):
             pass
         finally:
             self.bridge.unsubscribe(queue)

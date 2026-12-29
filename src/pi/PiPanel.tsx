@@ -146,9 +146,23 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   const [dialog, setDialog] = useState<PiExtensionUiRequest | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
-  const [rightTab, setRightTab] = useState<'files' | 'config'>('files');
+  const [rightTab, setRightTab] = useState<'files' | 'config' | null>(null);
+  const [left, setLeft] = useState(true);
+  const [narrow, setNarrow] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!root.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) setNarrow(entry.contentRect.width < 960);
+    });
+    observer.observe(root.current);
+    return () => observer.disconnect();
+  }, [layout]);
+  useEffect(() => setLeft(!narrow), [narrow]);
   const [dialogValue, setDialogValue] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
+  const followOutput = useRef(true);
 
   const nextId = useCallback(() => `pi-${++counterRef.current}`, []);
 
@@ -345,10 +359,15 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
   }, [handleEvent, loadMessages, refreshAll]);
 
   useEffect(() => {
-    if (listRef.current) {
+    if (listRef.current && followOutput.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [items]);
+
+  useEffect(() => {
+    followOutput.current = true;
+    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [activeSessionFile]);
 
   const send = useCallback(async () => {
     const message = input.trim();
@@ -356,6 +375,7 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
       return;
     }
     setError(null);
+    followOutput.current = true;
     setInput('');
     setBusy(true);
     if (sendMode === 'prompt') {
@@ -527,12 +547,20 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     onCompact
   };
 
-  const insertPath = (path: string) =>
+  const insertPath = (path: string) => {
     setInput(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${path} `);
 
-  const stream = <MessageStream items={items} listRef={listRef} />;
+    if (narrow) setRightTab(null);
+    editor.current?.focus();
+  };
+
+  const stream = <MessageStream items={items} listRef={listRef} onScroll={({ currentTarget }) => {
+    const { scrollHeight, clientHeight, scrollTop } = currentTarget;
+    followOutput.current = scrollHeight - clientHeight - scrollTop < 64;
+  }} />;
   const composer = (
     <Composer
+      editor={editor}
       input={input}
       setInput={setInput}
       send={send}
@@ -551,66 +579,72 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
     />
   ) : null;
 
-  const contextPercent = stats?.contextUsage?.percent;
-
   if (layout === 'full') {
+    const toggle = (tab: 'files' | 'config') => {
+      if (narrow) setLeft(false);
+      setRightTab(rightTab === tab ? null : tab);
+    };
+    const dismiss = () => {
+      setRightTab(null);
+      if (narrow) setLeft(false);
+    };
+    const empty = !items.length && !busy;
     return (
-      <div className="pi-app-root">
+      <div className="pi-app-root" ref={root} onKeyDown={e => {
+        if (e.key === 'Escape' && !dialog) dismiss();
+      }}>
         <header className="pi-app-header">
-          <div className="pi-app-brand">
-            <span className="pi-app-brand-mark">π</span>
-            <span className="pi-app-brand-name">Pi Coding Agent</span>
-          </div>
-          <div className="pi-app-status">
-            {status ? (
-              status.available ? (
-                <>
-                  <span className="pi-app-chip" title="工作目录">cwd {status.cwd}</span>
-                  <span className="pi-app-chip" title="当前模型">
-                    {currentModel && currentModel !== 'unknown' ? currentModel : '未配置模型'}
-                  </span>
-                  {typeof contextPercent === 'number' && (
-                    <span className="pi-app-chip" title="上下文占用">
-                      上下文 {contextPercent.toFixed(1)}%
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="pi-app-chip pi-app-chip-warn">未检测到 pi 命令</span>
-              )
-            ) : (
-              <span className="pi-app-chip">连接中…</span>
-            )}
-          </div>
-          <div className="pi-app-header-actions">
-            <button className="pi-app-btn" onClick={onNew} title="新建独立会话">新建会话</button>
-            <button className="pi-app-btn" onClick={() => void refreshAll()} title="刷新状态">刷新</button>
-          </div>
+          <button title="会话列表" aria-expanded={left} onClick={() => {
+            if (narrow) setRightTab(null);
+            setLeft(!left);
+          }}><Icon name="panel" /></button>
+          <strong>Pi Coding Agent</strong>
+          <span className="pi-path" title={status?.cwd}>
+            {status ? status.available ? status.cwd.split(/[\\/]/).filter(Boolean).pop() || status.cwd : '未检测到 Pi' : '连接中…'}
+          </span>
+          <button title="新建会话" onClick={onNew}><Icon name="plus" /><span>新建会话</span></button>
+          <button title="文件与 Git" aria-expanded={rightTab === 'files'} onClick={() => toggle('files')}>
+            <Icon name="folder" /><span>文件 / Git</span>
+          </button>
+          <button title="配置中心" aria-expanded={rightTab === 'config'} onClick={() => toggle('config')}>
+            <Icon name="settings" />
+          </button>
         </header>
         <div className="pi-app-body">
-          <aside className="pi-app-left">
-            <div className="pi-app-pane-title">会话工作区</div>
-            <SessionWorkspace {...sessionProps} variant="sidebar" />
+          {narrow && (left || rightTab) && <button className="pi-shade" aria-label="关闭面板" onClick={dismiss} />}
+          <aside className="pi-app-left" hidden={!left}>
+            <SessionWorkspace {...sessionProps} variant="sidebar" onConfigure={() => {
+              if (narrow) setLeft(false);
+              setRightTab('config');
+            }} onSwitch={file => {
+              if (narrow) setLeft(false);
+              onSwitch(file);
+            }} />
           </aside>
-          <main className="pi-app-center">
-            {error && <div className="pi-rpc-error">{error}</div>}
-            {stream}
+          <main className={empty ? 'pi-app-center pi-start' : 'pi-app-center'}>
+            {error && <div role="alert" className="pi-rpc-error">{error}</div>}
+            {empty ? (
+              <div className="pi-welcome">
+                <span aria-hidden="true">π</span>
+                <h2>今天想做点什么？</h2>
+                <p>描述你的任务，或从文件面板引用项目文件。</p>
+              </div>
+            ) : stream}
+            {busy && <div className="pi-running" role="status">Pi 正在处理…</div>}
             {composer}
+            {empty && <div className="pi-starters">
+              {starters.map(({ icon, label, prompt }) => (
+                <button key={label} title={prompt} onClick={() => {
+                  setInput(prev => prev ? prev + '\n' + prompt : prompt);
+                  editor.current?.focus();
+                }}><Icon name={icon} />{label}</button>
+              ))}
+            </div>}
           </main>
-          <aside className="pi-app-right">
+          {rightTab && <aside className="pi-app-right">
             <div className="pi-app-tabs">
-              <button
-                className={`pi-app-tab${rightTab === 'files' ? ' pi-app-tab-active' : ''}`}
-                onClick={() => setRightTab('files')}
-              >
-                文件 / Git
-              </button>
-              <button
-                className={`pi-app-tab${rightTab === 'config' ? ' pi-app-tab-active' : ''}`}
-                onClick={() => setRightTab('config')}
-              >
-                配置中心
-              </button>
+              <strong>{rightTab === 'files' ? '文件 / Git' : '配置中心'}</strong>
+              <button title="关闭面板" onClick={dismiss}><Icon name="close" /></button>
             </div>
             <div className="pi-app-tab-content">
               {rightTab === 'files' ? (
@@ -619,19 +653,19 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
                   cwd={status?.cwd || ''}
                   onInsertPath={insertPath}
                   onApplied={onConfigApplied}
-                  onClose={() => setRightTab('config')}
+                  onClose={dismiss}
                   embedded
                 />
               ) : (
                 <ModelConfigPanel
                   api={apiRef.current}
                   onApplied={onConfigApplied}
-                  onClose={() => setRightTab('files')}
+                  onClose={dismiss}
                   embedded
                 />
               )}
             </div>
-          </aside>
+          </aside>}
         </div>
         {dialogNode}
       </div>
@@ -713,8 +747,9 @@ export const PiRpcChat: React.FC<PiRpcChatProps> = ({ layout = 'compact' }) => {
 const MessageStream: React.FC<{
   items: ChatItem[];
   listRef: React.RefObject<HTMLDivElement>;
-}> = ({ items, listRef }) => (
-  <div className="pi-rpc-messages" ref={listRef}>
+  onScroll: React.UIEventHandler<HTMLDivElement>;
+}> = ({ items, listRef, onScroll }) => (
+  <div className="pi-rpc-messages" ref={listRef} onScroll={onScroll}>
     {items.length === 0 && (
       <div className="pi-rpc-empty">
         输入任务，让 pi 在 notebook 工作目录中读取、修改文件并执行命令。
@@ -734,7 +769,33 @@ const MessageStream: React.FC<{
   </div>
 );
 
+const icons = {
+  panel: 'M3 4h18v16H3z M9 4v16',
+  plus: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M6 18L18 6',
+  folder: 'M3 6a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10H3z',
+  settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
+  send: 'M12 20V4M5 11l7-7 7 7',
+  code: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+  chart: 'M4 4v16h17M9 15v-4m5 4V5m5 10V8',
+  git: 'M6 8v8m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M6 8a3 3 0 1 0 0-6 3 3 0 1 0 0 6M6 16c0-5 12 0 12-8m0 0a3 3 0 1 0 0-6 3 3 0 1 0 0 6'
+};
+
+const Icon = ({ name }: { name: keyof typeof icons }) => (
+  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d={icons[name]} />
+  </svg>
+);
+
+const starters = [
+  { icon: 'code', label: '了解项目', prompt: '请梳理当前项目的目录结构，说明主要模块和运行入口。' },
+  { icon: 'chart', label: '探索数据', prompt: '请找出工作目录中的数据文件，概述字段、数据分布和缺失情况。' },
+  { icon: 'git', label: '审查改动', prompt: '请检查当前 Git 改动，指出潜在问题和需要补充的测试。' }
+] as const;
+
 interface ComposerProps {
+  editor: React.RefObject<HTMLTextAreaElement>;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   send: () => Promise<void>;
@@ -745,6 +806,7 @@ interface ComposerProps {
 }
 
 const Composer: React.FC<ComposerProps> = ({
+  editor,
   input,
   setInput,
   send,
@@ -755,15 +817,17 @@ const Composer: React.FC<ComposerProps> = ({
 }) => (
   <div className="pi-rpc-composer">
     <textarea
+      ref={editor}
+      aria-label="任务描述"
       value={input}
       onChange={e => setInput(e.target.value)}
       onKeyDown={e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        if (!e.nativeEvent.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           void send();
         }
       }}
-      placeholder="描述任务（Ctrl+Enter 发送）"
+      placeholder="描述任务，或粘贴代码…"
       rows={3}
     />
     <div className="pi-rpc-actions">
@@ -773,19 +837,17 @@ const Composer: React.FC<ComposerProps> = ({
         onChange={e => setSendMode(e.target.value as SendMode)}
         title="发送方式：prompt 新建回合；steer 运行中插入；follow_up 完成后追加"
       >
-        <option value="prompt">prompt</option>
-        <option value="steer">steer</option>
-        <option value="follow_up">follow_up</option>
+        <option value="prompt">普通对话</option>
+        <option value="steer">插入指令</option>
+        <option value="follow_up">完成后追加</option>
       </select>
-      <button
-        className="pi-rpc-button pi-rpc-primary"
+      <span className="pi-shortcut">Ctrl / ⌘ + Enter</span>
+      {busy && <button className="pi-rpc-button" onClick={() => void abort()}>停止</button>}
+      <button className="pi-rpc-button pi-rpc-primary"
         onClick={() => void send()}
-        disabled={busy || !input.trim() || (busy && sendMode === 'prompt')}
-      >
-        发送
-      </button>
-      <button className="pi-rpc-button" onClick={() => void abort()} disabled={!busy}>
-        停止
+        disabled={!input.trim() || (busy && sendMode === 'prompt')}
+        title="发送 (Ctrl / ⌘ + Enter)" aria-label="发送">
+        <Icon name="send" />
       </button>
     </div>
   </div>

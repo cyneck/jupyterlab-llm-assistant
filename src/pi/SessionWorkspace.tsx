@@ -31,6 +31,7 @@ export interface SessionWorkspaceProps {
   onSelectModel: (model: PiModelInfo) => void;
   onSelectThinking: (level: string) => void;
   onCompact: () => void;
+  onConfigure?: () => void;
   variant?: 'compact' | 'sidebar';
 }
 
@@ -77,9 +78,9 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
           {showSessions ? '▾' : '▸'} 会话 ({props.sessions.length})
         </button>
         <div className="pi-rpc-inline-actions">
-          <button className="pi-rpc-link" onClick={props.onNew} title="新建独立会话">
+          {!sidebar && <button className="pi-rpc-link" onClick={props.onNew} title="新建独立会话">
             新建
-          </button>
+          </button>}
           <button className="pi-rpc-link" onClick={props.onRefresh} title="刷新会话与统计">
             刷新
           </button>
@@ -89,7 +90,7 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
       {showSessions && (
         <div className="pi-rpc-session-list">
           {props.sessions.length === 0 && (
-            <div className="pi-rpc-hint">暂无已保存会话，发送消息后自动创建。</div>
+            <div className="pi-rpc-hint">发送消息后，会话将保存在这里。</div>
           )}
           {props.sessions.map(session => {
             const active =
@@ -100,32 +101,24 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
                 key={session.sessionFile}
                 className={`pi-rpc-session ${active ? 'pi-rpc-session-active' : ''}`}
               >
-                <div className="pi-rpc-session-main" title={session.title}>
-                  {active ? '● ' : '○ '}
+                <button className="pi-rpc-session-main" title={session.title}
+                  aria-current={active} onClick={() => !active && props.onSwitch(session.sessionFile)}>
                   {session.name || session.title}
-                </div>
+                </button>
                 <div className="pi-rpc-session-sub">
                   {formatTime(session.timestamp)} · {session.messageCount} 条
                   {session.branchCount > 0 ? ` · ${session.branchCount} 分支` : ''}
                 </div>
                 <div className="pi-rpc-inline-actions">
-                  {!active && (
-                    <button
-                      className="pi-rpc-link"
-                      onClick={() => props.onSwitch(session.sessionFile)}
-                    >
-                      切换
-                    </button>
-                  )}
                   <button
                     className="pi-rpc-link"
                     onClick={() => props.onRename(session.sessionFile, session.name)}
                   >
                     重命名
                   </button>
-                  <button className="pi-rpc-link" onClick={props.onExport} title="导出当前会话 HTML">
+                  {active && <button className="pi-rpc-link" onClick={props.onExport} title="导出当前会话 HTML">
                     导出
-                  </button>
+                  </button>}
                   <button
                     className="pi-rpc-link pi-rpc-danger"
                     onClick={() => props.onDelete(session.sessionFile)}
@@ -178,6 +171,9 @@ export const SessionWorkspace: React.FC<SessionWorkspaceProps> = props => {
         </div>
       )}
 
+      {sidebar && <strong className="pi-model-title">模型与思考级别
+        <button className="pi-rpc-link" onClick={props.onConfigure}>配置模型</button>
+      </strong>}
       <div className="pi-rpc-workspace-row">
         <select
           className="pi-rpc-select"

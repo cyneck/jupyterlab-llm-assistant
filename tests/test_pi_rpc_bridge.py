@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import unittest
+from unittest.mock import patch
 
 from pi_rpc.bridge import PiRpcBridge
 
@@ -79,6 +80,15 @@ class TestPiRpcBridge(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("".join(deltas), "hello world")
         finally:
             self.bridge.unsubscribe(queue)
+
+    async def test_without_asyncio_subprocess_support(self):
+        with patch("asyncio.create_subprocess_exec", side_effect=NotImplementedError):
+            response = await self.bridge.send_command(
+                {"type": "get_state"}, wait_response=True, timeout=5
+            )
+            self.assertEqual(response["data"]["cwd"], "fake")
+            await self.bridge.shutdown()
+            self.assertFalse(self.bridge.status()["running"])
 
     async def test_wait_response(self):
         response = await self.bridge.send_command(

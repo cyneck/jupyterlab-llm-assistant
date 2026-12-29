@@ -17,7 +17,9 @@ import json
 import logging
 import os
 import shutil
-from typing import Any, Dict, Optional, Set
+import subprocess
+import threading
+from typing import Any, Dict, Optional, Set, Union
 
 logger = logging.getLogger("pi_rpc.bridge")
 
@@ -26,6 +28,63 @@ logger = logging.getLogger("pi_rpc.bridge")
 DEFAULT_COMMAND = ("pi", "--mode", "rpc")
 DEFAULT_CWD = "/opt/ml/code"
 QUEUE_MAXSIZE = 1000
+
+
+Process = Union[asyncio.subprocess.Process, subprocess.Popen]
+
+
+async def _lines(proc: Process, stream):
+    if not isinstance(proc, subprocess.Popen):
+        async for line in stream:
+            yield line
+        return
+
+    # A blocking pipe read in the default executor would keep Jupyter alive
+    # on exit while Pi waits for its stdin to close.
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+
+    def pump():
+        try:
+            with stream:
+                for line in stream:
+                    if loop.is_closed():
+                        return
+                    loop.call_soon_threadsafe(queue.put_nowait, line)
+        finally:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    while True:
+        line = await queue.get()
+        if line is None:
+            return
+        yield line
+
+
+async def _wait(proc: Process) -> int:
+    if isinstance(proc, subprocess.Popen):
+        return await asyncio.get_running_loop().run_in_executor(None, proc.wait)
+    return await proc.wait()
+
+
+def _stdin_closed(proc: Process) -> bool:
+    if isinstance(proc, subprocess.Popen):
+        return proc.stdin.closed
+    return proc.stdin.is_closing()
+
+
+async def _write(proc: Process, data: bytes) -> None:
+    if isinstance(proc, subprocess.Popen):
+        def write_line():
+            proc.stdin.write(data)
+            proc.stdin.flush()
+
+        await asyncio.get_running_loop().run_in_executor(None, write_line)
+    else:
+        proc.stdin.write(data)
+        await proc.stdin.drain()
 
 
 class PiRpcBridge:
@@ -58,7 +117,7 @@ class PiRpcBridge:
 
         self.agent_dir = agent_dir or os.environ.get("PI_CODING_AGENT_DIR") or None
 
-        self._proc: Optional[asyncio.subprocess.Process] = None
+        self._proc: Optional[Process] = None
         self._lock = asyncio.Lock()
         self._subscribers: Set[asyncio.Queue] = set()
         self._pending: Dict[str, asyncio.Future] = {}
@@ -87,7 +146,8 @@ class PiRpcBridge:
             if self._proc is not None and self._proc.returncode is None:
                 return
 
-            if shutil.which(self.command[0]) is None:
+            executable = shutil.which(self.command[0])
+            if executable is None:
                 raise RuntimeError(
                     f"pi executable not found: {self.command[0]}. "
                     "Install Node.js >= 22.19 and @earendil-works/pi-coding-agent."
@@ -99,14 +159,22 @@ class PiRpcBridge:
 
             logger.info("Starting pi RPC process: %s (cwd=%s)", self.command, self.cwd)
             try:
-                self._proc = await asyncio.create_subprocess_exec(
-                    *self.command,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                options = dict(
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
                     cwd=self.cwd,
                     env=env,
                 )
+                command = [executable, *self.command[1:]]
+                try:
+                    self._proc = await asyncio.create_subprocess_exec(*command, **options)
+                except NotImplementedError:
+                    # Windows Jupyter servers can run a SelectorEventLoop,
+                    # which has no asyncio subprocess transport.
+                    self._proc = await asyncio.get_running_loop().run_in_executor(
+                        None, lambda: subprocess.Popen(command, **options)
+                    )
             except Exception as exc:
                 self._last_error = str(exc)
                 logger.exception("Failed to start pi RPC process")
@@ -127,17 +195,17 @@ class PiRpcBridge:
                 return
 
             logger.info("Shutting down pi RPC process (pid=%s)", proc.pid)
-            if proc.stdin is not None and not proc.stdin.is_closing():
+            if proc.stdin is not None and not _stdin_closed(proc):
                 proc.stdin.close()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=5)
+                await asyncio.wait_for(_wait(proc), timeout=5)
             except asyncio.TimeoutError:
                 proc.terminate()
                 try:
-                    await asyncio.wait_for(proc.wait(), timeout=3)
+                    await asyncio.wait_for(_wait(proc), timeout=3)
                 except asyncio.TimeoutError:
                     proc.kill()
-                    await proc.wait()
+                    await _wait(proc)
             for task in self._tasks:
                 task.cancel()
             self._tasks = []
@@ -179,10 +247,7 @@ class PiRpcBridge:
         if proc is None or proc.stdout is None:
             return
         try:
-            while True:
-                line = await proc.stdout.readline()
-                if not line:
-                    break
+            async for line in _lines(proc, proc.stdout):
                 text = line.decode("utf-8", errors="replace").rstrip("\r\n")
                 if not text:
                     continue
@@ -207,6 +272,10 @@ class PiRpcBridge:
             self._last_error = str(exc)
             logger.exception("Error reading pi RPC stdout")
         finally:
+            if isinstance(proc, subprocess.Popen):
+                proc.poll()
+                if proc.stdin and not proc.stdin.closed:
+                    proc.stdin.close()
             self._fail_pending("Pi RPC process exited")
             if self._proc is proc:
                 self._proc = None
@@ -223,10 +292,7 @@ class PiRpcBridge:
         if proc is None or proc.stderr is None:
             return
         try:
-            while True:
-                line = await proc.stderr.readline()
-                if not line:
-                    break
+            async for line in _lines(proc, proc.stderr):
                 logger.warning("pi stderr: %s", line.decode("utf-8", errors="replace").rstrip())
         except asyncio.CancelledError:
             raise
@@ -244,7 +310,7 @@ class PiRpcBridge:
         """Write one JSONL command to pi stdin, optionally await its response."""
         await self.ensure_started()
         proc = self._proc
-        if proc is None or proc.stdin is None or proc.stdin.is_closing():
+        if proc is None or proc.stdin is None or _stdin_closed(proc):
             raise RuntimeError("Pi RPC process is not running")
 
         self._counter += 1
@@ -260,8 +326,7 @@ class PiRpcBridge:
 
         try:
             data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-            proc.stdin.write(data)
-            await proc.stdin.drain()
+            await _write(proc, data)
         except Exception:
             self._pending.pop(command_id, None)
             raise
@@ -278,9 +343,8 @@ class PiRpcBridge:
         """Reply to an `extension_ui_request` dialog (select/confirm/input/editor)."""
         await self.ensure_started()
         proc = self._proc
-        if proc is None or proc.stdin is None or proc.stdin.is_closing():
+        if proc is None or proc.stdin is None or _stdin_closed(proc):
             raise RuntimeError("Pi RPC process is not running")
         record = {"type": "extension_ui_response", **payload}
         data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
-        proc.stdin.write(data)
-        await proc.stdin.drain()
+        await _write(proc, data)
